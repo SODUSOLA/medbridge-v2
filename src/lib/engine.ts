@@ -7,6 +7,7 @@ import { forecastSeries, type ForecastResult } from './forecast';
 import { addDays, clamp, daysBetween, haversineKm, mean, sum, todayISO } from './util';
 import { SIGNAL_MAPPING } from '../data/seed';
 import type { Evidence, SourceId } from './sources';
+import { getWho, liveVersion, weatherSummary, weeklyExog, type Exog } from './live';
 
 export const Z: Record<number, number> = { 0.9: 1.2816, 0.95: 1.6449, 0.99: 2.3263 };
 
@@ -51,9 +52,22 @@ export function completedHistory(db: DB, fid: string, pid: string): number[] {
   const s = db.consumption[fid]?.[pid] ?? [];
   return s.slice(0, -1);
 }
+let exogMemo: { key: string; ex: Exog } | null = null;
+/** Weekly model features (season + live weather) for the completed weeks plus the forecast horizon. */
+export function exogFor(db: DB, h: number): Exog {
+  const dates = weekDates(db);
+  const done = dates.slice(0, -1);
+  const key = `${db.weekStart}|${done.length}|${h}|${liveVersion()}`;
+  if (exogMemo?.key === key) return exogMemo.ex;
+  const last = done[done.length - 1] ?? db.weekStart;
+  const future = Array.from({ length: h }, (_, k) => addDays(last, 7 * (k + 1)));
+  const ex = weeklyExog([...done, ...future]);
+  exogMemo = { key, ex };
+  return ex;
+}
 export function forecastFor(db: DB, fid: string, pid: string): ForecastResult {
   const h = db.settings[fid]?.horizonWeeks ?? 12;
-  return forecastSeries(completedHistory(db, fid, pid), h, 12, `${fid}:${pid}`);
+  return forecastSeries(completedHistory(db, fid, pid), h, 12, `${fid}:${pid}:v${liveVersion()}`, exogFor(db, h));
 }
 
 /* ---------------------------- signals -------------------------------- */
@@ -234,6 +248,13 @@ export function recommend(db: DB, fid: string, pid: string): Recommendation {
   if (oos.length) E('procurement', `Out of stock at: ${oos.map((o) => o.supplier.name).join(', ')}.`);
   if (sv.nearExpiry > 0) E('inventory', `${sv.nearExpiry.toLocaleString()} ${u} expire within ${st.nearExpiryDays} days; issue first (FEFO).`);
   for (const sa of signals) E('signal', `${sa.signal.disease}, ${sa.signal.state}: ${sa.signal.previous} → ${sa.signal.current} ${sa.signal.measure.toLowerCase()} (${sa.signal.origin === 'demo' ? 'demo values' : 'imported'}) — ${sa.verdict.toLowerCase()}. Context only, not proof of demand.`);
+  const ws = weatherSummary();
+  if (ws && p.tags.some((t) => ['diarrhoeal', 'malaria', 'respiratory'].includes(t))) {
+    const chg = ws.rainChange == null ? '' : ` (${ws.rainChange >= 0 ? '+' : ''}${(ws.rainChange * 100).toFixed(0)}% vs the same period last year)`;
+    E('weather', `Lagos rainfall: ${ws.rain14.toFixed(0)} mm in the 14 days to ${ws.lastDate}${chg}${ws.next7 != null ? `; ${ws.next7.toFixed(0)} mm forecast for the next 7 days` : ''}. Live from NASA POWER${ws.next7 != null ? ' and Open-Meteo' : ''}; used as a model input, not proof of demand.`);
+  }
+  const mal = getWho()?.indicators?.malariaIncidence;
+  if (mal && p.tags.includes('malaria')) E('who', `WHO GHO: estimated malaria incidence in Nigeria ${mal.latest.value} per 1,000 population at risk (${mal.latest.year}). National context only.`);
   if (networkAdvised) E('network', 'No supplier delivery can arrive before the projected stockout. Check the Resource Network for eligible surplus nearby.');
 
   const drivers: SourceId[] = [];

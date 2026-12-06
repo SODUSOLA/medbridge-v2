@@ -12,7 +12,7 @@ MedBridge helps hospitals in Nigeria (starting with Lagos) anticipate what they 
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # http://localhost:5173 (also serves /api locally)
 npm run build      # production build in dist/
 npm run preview    # serve the production build
 ```
@@ -38,7 +38,8 @@ To restore the original demo data: **Settings → About this prototype → Reset
 
 | Area | Implemented |
 |---|---|
-| Forecasting | Moving average, SES, Holt damped trend and Holt-Winters (52-week season) are compared on a **time-based 12-week holdout**. The best model is refitted on all completed weeks; the app shows 80/95% prediction ranges, MAPE/MAE/RMSE and anomaly detection (z-score shift and residual outliers). |
+| Live data (serverless API) | Vercel functions in `/api`: **`/api/weather`** merges NASA POWER daily rainfall, temperature and humidity for Lagos (about 800 days) with Open-Meteo for the latest days and a 7-day outlook; **`/api/who`** returns WHO Global Health Observatory indicators for Nigeria (malaria incidence, under-five mortality); **`/api/health`** confirms the API is up. No API keys are needed. Responses are cached at the edge, and weather falls back to calling NASA POWER directly from the browser if the API is unreachable. |
+| Forecasting | Moving average, SES, Holt damped trend, Holt-Winters (52-week season) and a **ridge linear regression** (last week's demand, 4-week average, seasonal terms, plus live weekly rainfall, previous-week rainfall and temperature) are compared on a **time-based 12-week holdout**. The best model is refitted on all completed weeks; the app shows 80/95% prediction ranges, MAPE/MAE/RMSE and anomaly detection (z-score shift and residual outliers). |
 | Recommendations | Days to stockout (simulated day by day, including incoming POs and transfers), safety stock `z·σ·√(L/7)`, reorder point, order-up-to quantity rounded to MOQ, recommended order date, supporting evidence and confidence. Users approve, review or dismiss, with an audit trail. |
 | Inventory | Add, edit and delete with confirmation; receive stock; FEFO issue; batch adjustments with reasons; expired-stock write-off; movement history; search and filters; CSV export. |
 | Procurement | Recommendation table, supplier directory, price comparison, PO creation (MOQ and availability validation), status tracking (Draft → Submitted → Confirmed → Delivered, which receives stock), and a printable PO plus CSV download. |
@@ -51,8 +52,9 @@ To restore the original demo data: **Settings → About this prototype → Reset
 
 ## Demonstration-only parts
 
-- Data is stored in the browser (`localStorage`). There is no server in this build.
-- WHO GHO, NASA POWER, WorldPop and the Nigeria Health Facility Registry show as *Not connected*. Use the import workflow for real datasets.
+- Hospital data is stored in the browser (`localStorage`). The serverless API only fetches external data; it stores nothing.
+- NASA POWER and WHO GHO are **live**. NCDC publishes weekly PDFs with no API, so signals come in through the import workflow (demo values until then). WorldPop and the Nigeria Health Facility Registry show as *Not connected*.
+- Hospital consumption is synthetic, so the regression's weather coefficients are a working pipeline rather than a validated clinical finding. They become meaningful once real facility records are connected.
 - In a transfer, the other facility's actions are triggered by buttons clearly labelled **Simulate … (demo)**.
 - Sign-in is demo access without passwords.
 - Maps are schematic SVG (approximate outlines) so they work offline. Swap in `react-leaflet` with OpenStreetMap tiles for production.
@@ -63,6 +65,11 @@ To restore the original demo data: **Settings → About this prototype → Reset
 src/
   data/seed.ts         Synthetic facilities, products, 104 weeks of consumption, suppliers, listings, signals
   data/states.ts       State coordinates for signal mapping
+  lib/live.ts          Live data client (/api/weather, /api/who), caching and weekly model features
+api/
+  weather.js           NASA POWER + Open-Meteo (Vercel serverless function)
+  who.js               WHO Global Health Observatory indicators
+  health.js            API health check
   lib/forecast.ts      Forecasting engine (models, holdout evaluation, intervals, anomalies)
   lib/engine.ts        Recommendation, signal assessment, matching, impact services
   lib/alerts.ts        Alert generation (what / why / action)

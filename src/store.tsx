@@ -4,6 +4,7 @@ import type {
   TransferRequest, TransferStatus,
 } from './types';
 import { createSeed, DB_VERSION } from './data/seed';
+import { getWeather, getWho, loadWeather, loadWho } from './lib/live';
 import { addDays, nowStamp, todayISO, uid } from './lib/util';
 import { clearForecastCache } from './lib/forecast';
 import { facility, product, stockView } from './lib/engine';
@@ -58,6 +59,26 @@ function loadSession(): Session | null {
   }
 }
 
+/** Mark the data sources that are connected live (NASA POWER, WHO GHO) in the sources panel. */
+function applyLive(d: DB): DB {
+  const w = getWeather();
+  const h = getWho();
+  const stamp = (iso: string) => iso.slice(0, 16).replace('T', ' ');
+  return {
+    ...d,
+    sources: d.sources.map((s) => {
+      if (s.id === 'nasa' && w) {
+        return { ...s, status: 'Live', provides: 'Daily rainfall and temperature for Lagos (model input)', period: `${w.daily[0]?.d} – ${w.daily[w.daily.length - 1]?.d}${w.forecast.length ? ` + ${w.forecast.length}-day outlook (Open-Meteo)` : ''}`, lastUpdated: stamp(w.retrievedAt) };
+      }
+      if (s.id === 'who' && h) {
+        const years = Object.values(h.indicators).flatMap((i) => i.series.map((x) => x.year));
+        return { ...s, status: 'Live', provides: 'Nigeria malaria incidence and under-five mortality', period: years.length ? `${Math.min(...years)} – ${Math.max(...years)}` : '—', lastUpdated: stamp(h.retrievedAt) };
+      }
+      return s;
+    }),
+  };
+}
+
 function useStoreImpl() {
   const [db, setDb] = useState<DB>(loadDB);
   const [session, setSession] = useState<Session | null>(loadSession);
@@ -66,6 +87,15 @@ function useStoreImpl() {
   sessionRef.current = session;
   const dbRef = useRef(db);
   dbRef.current = db;
+
+  // Fetch live external data once; forecasts and source panels refresh when it arrives.
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => { if (alive) { clearForecastCache(); setDb((d) => applyLive(d)); } };
+    loadWeather().then((w) => w && refresh());
+    loadWho().then((h) => h && refresh());
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch { /* ignore quota errors in demo */ }
@@ -133,7 +163,7 @@ function useStoreImpl() {
     },
     resetDemo() {
       clearForecastCache();
-      setDb(createSeed());
+      setDb(applyLive(createSeed()));
       notify('Demo data has been reset');
     },
 

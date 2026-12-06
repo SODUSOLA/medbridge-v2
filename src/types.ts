@@ -200,7 +200,7 @@ export interface DataSourceInfo {
   id: string;
   name: string;
   provides: string;
-  status: 'Demo values' | 'Imported' | 'Not connected' | 'Synthetic';
+  status: 'Demo values' | 'Imported' | 'Not connected' | 'Synthetic' | 'Live';
   publisher: string;
   period: string;
   lastUpdated: string;
