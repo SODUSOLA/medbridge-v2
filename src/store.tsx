@@ -59,7 +59,11 @@ function loadSession(): Session | null {
   }
 }
 
-/** Mark the data sources that are connected live (NASA POWER, WHO GHO) in the sources panel. */
+/**
+ * Overlay live-source status (NASA POWER, WHO GHO) onto the sources list for display.
+ * Applied at read time only: it is never written into the persisted DB, so a live-data
+ * refresh cannot save a stale snapshot over edits made in another tab.
+ */
 function applyLive(d: DB): DB {
   const w = getWeather();
   const h = getWho();
@@ -89,9 +93,11 @@ function useStoreImpl() {
   dbRef.current = db;
 
   // Fetch live external data once; forecasts and source panels refresh when it arrives.
+  // This only bumps a counter: the persisted DB is not touched.
+  const [liveTick, setLiveTick] = useState(0);
   useEffect(() => {
     let alive = true;
-    const refresh = () => { if (alive) { clearForecastCache(); setDb((d) => applyLive(d)); } };
+    const refresh = () => { if (alive) { clearForecastCache(); setLiveTick((t) => t + 1); } };
     loadWeather().then((w) => w && refresh());
     loadWho().then((h) => h && refresh());
     return () => { alive = false; };
@@ -163,7 +169,7 @@ function useStoreImpl() {
     },
     resetDemo() {
       clearForecastCache();
-      setDb(applyLive(createSeed()));
+      setDb(createSeed());
       notify('Demo data has been reset');
     },
 
@@ -473,7 +479,9 @@ function useStoreImpl() {
     },
   }), [mutate, notify]);
 
-  return { db, session, toasts, notify, actions };
+  // Consumers see the persisted DB with live-source status overlaid.
+  const view = useMemo(() => applyLive(db), [db, liveTick]);
+  return { db: view, session, toasts, notify, actions };
 }
 
 type Store = ReturnType<typeof useStoreImpl>;
