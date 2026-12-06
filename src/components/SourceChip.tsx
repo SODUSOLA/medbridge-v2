@@ -1,10 +1,10 @@
-import { LuActivity, LuPackage, LuShoppingCart, LuRadar, LuNetwork, LuBrainCircuit, LuCloudRain } from 'react-icons/lu';
+import { LuActivity, LuPackage, LuShoppingCart, LuRadar, LuNetwork, LuBrainCircuit, LuCloudRain, LuGlobe } from 'react-icons/lu';
 import type { ReactElement } from 'react';
 import { SOURCE_META, type SourceId } from '../lib/sources';
 
 const ICON: Record<SourceId, ReactElement> = {
   consumption: <LuActivity />, inventory: <LuPackage />, procurement: <LuShoppingCart />, signal: <LuRadar />,
-  network: <LuNetwork />, forecast: <LuBrainCircuit />, weather: <LuCloudRain />,
+  network: <LuNetwork />, forecast: <LuBrainCircuit />, weather: <LuCloudRain />, who: <LuGlobe />,
 };
 
 export function SourceIcon({ id }: { id: SourceId }) {

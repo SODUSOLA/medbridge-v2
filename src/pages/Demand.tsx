@@ -10,6 +10,7 @@ import { SourceChip, SourceChips, SourceIcon } from '../components/SourceChip';
 import { addDays, fmtDate, fmtNaira, fmtNum, fmtPct, sum } from '../lib/util';
 import { SIGNAL_MAPPING } from '../data/seed';
 import { navigate } from '../router';
+import { weatherSummary } from '../lib/live';
 import { Badge, Card, Confidence, Empty, Notice, RiskBadge, Seg, ScrollX, ShowMore } from '../components/ui';
 import { ForecastChart, ForecastLegend, Sparkline } from '../components/charts';
 
@@ -109,6 +110,7 @@ function SourceInsights({ recs, active, onPick }: { recs: Recommendation[]; acti
       return { label: g.label, change: lastYear > 0 ? fut / lastYear - 1 : 0 };
     }).sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
     const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const ws = weatherSummary();
     return {
       consumption: {
         head: rising.length ? `${pl(rising.length, 'product')} rising` : 'Consumption stable',
@@ -143,7 +145,14 @@ function SourceInsights({ recs, active, onPick }: { recs: Recommendation[]; acti
           `${db.listings.filter((l) => l.status === 'Available' && l.facilityId !== fid).length} active listings across ${db.facilities.filter((f) => f.participating && f.id !== fid).length} facilities`,
         ], count: flagged('network'), badge: 'Live listings',
       },
-      weather: {
+      weather: ws ? {
+        head: `Rain ${ws.rain14.toFixed(0)} mm in 14 days${ws.rainChange != null ? ` (${fmtPct(ws.rainChange, 0, true)} vs last year)` : ''}`,
+        lines: [
+          `${ws.next7 != null ? `Next 7 days: ${ws.next7.toFixed(0)} mm forecast · ` : ''}avg ${ws.temp7.toFixed(1)} °C · ${seasonal[0] ? `${seasonal[0].label} ${fmtPct(seasonal[0].change, 0, true)} next 12 wk` : 'no seasonal shift'}`,
+          `NASA POWER to ${ws.nasaLastDate ?? ws.lastDate}${ws.next7 != null ? ' · Open-Meteo for latest days' : ''} · regression model input`,
+        ],
+        count: 0, badge: 'Live',
+      } : {
         head: seasonal[0] ? `${seasonal[0].label} ${fmtPct(seasonal[0].change, 0, true)} next 12 wk` : 'No seasonal shift',
         lines: [`Vs same weeks last year (seasonal model on consumption) · ${seasonal.slice(1).map((x) => `${x.label} ${fmtPct(x.change, 0, true)}`).join(' · ')}`, 'NASA POWER rainfall/temperature not connected yet'],
         count: 0, badge: 'Not connected',
@@ -177,7 +186,7 @@ function SourceInsights({ recs, active, onPick }: { recs: Recommendation[]; acti
               <div className="src-head">{c.head}</div>
               {c.lines.map((l, k) => <div key={k} className="src-line">{l}</div>)}
               <div className="src-foot">
-                {clickable ? <>{c.count} product{c.count === 1 ? '' : 's'} flagged by this source <LuArrowRight size={13} /></> : <>Import weather data <LuArrowRight size={13} /></>}
+                {clickable ? <>{c.count} product{c.count === 1 ? '' : 's'} flagged by this source <LuArrowRight size={13} /></> : <>{c.badge === 'Live' ? 'View data sources' : 'Import weather data'} <LuArrowRight size={13} /></>}
               </div>
             </button>
           );
@@ -282,7 +291,23 @@ function Detail({ rec }: { rec: Recommendation }) {
             <dl className="kv">
               <dt>Training window</dt><dd>Weeks 1–{f.trainWeeks} ({fmtDate(dates[0], false)} – {fmtDate(dates[f.trainWeeks - 1])})</dd>
               <dt>Holdout test</dt><dd>Weeks {f.trainWeeks + 1}–{n} ({f.testWeeks} weeks)</dd>
-              <dt>Parameters</dt><dd className="num">{Object.entries(f.params).map(([k, v]) => `${k}=${v}`).join(', ')}</dd>
+              <dt>How it works</dt><dd>{modelPlain(f.model)}</dd>
+              {f.model === 'reg' && (
+                <>
+                  <dt>What drives it</dt>
+                  <dd>
+                    <div className="col" style={{ gap: 6, alignItems: 'flex-end' }}>
+                      {regDrivers(f.params).map((d) => (
+                        <div key={d.label} className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+                          <span>{d.label}</span>
+                          <Badge tone={d.level === 'Strong' ? 'teal' : d.level === 'Moderate' ? 'amber' : 'grey'}>{d.level}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </dd>
+                  {f.params['R²'] != null && <><dt>Fit to past demand</dt><dd>Explains about {Math.round(f.params['R²'] * 100)}% of week-to-week changes</dd></>}
+                </>
+              )}
               <dt>Residual SD</dt><dd className="num">{fmtNum(f.residualSd, 1)} {u}/wk</dd>
               <dt>Prediction range</dt><dd>80% and 95% (approx.)</dd>
             </dl>
@@ -292,6 +317,32 @@ function Detail({ rec }: { rec: Recommendation }) {
       </div>
     </>
   );
+}
+
+/** Plain-language description of each forecasting model (no formulas). */
+function modelPlain(id: string): string {
+  switch (id) {
+    case 'ma': return 'Uses the average of the last 8 weeks.';
+    case 'ses': return 'Smooths recent weeks, giving the latest weeks the most weight.';
+    case 'holt': return 'Follows the recent upward or downward trend, easing it off over time.';
+    case 'hw': return 'Repeats last year’s seasonal pattern on top of the current level and trend.';
+    case 'reg': return 'Learns from recent demand, the time of year and live Lagos weather.';
+    default: return '';
+  }
+}
+
+/** Turns the regression's weights into a short ranked list of what influences the forecast. */
+function regDrivers(p: Record<string, number>): { label: string; level: 'Strong' | 'Moderate' | 'Weak' }[] {
+  const a = (k: string) => Math.abs(p[`β_${k}`] ?? 0);
+  const groups = [
+    { label: 'Recent weeks’ demand', w: a('lag1') + a('avg4') },
+    { label: 'Time of year', w: Math.hypot(a('sin52'), a('cos52')) },
+    ...(p['β_rain'] != null ? [{ label: 'Rainfall', w: a('rain') + a('rainLag1') }, { label: 'Temperature', w: a('temp') }] : []),
+  ];
+  const max = Math.max(...groups.map((g) => g.w), 1e-9);
+  return groups
+    .sort((x, y) => y.w - x.w)
+    .map((g) => ({ label: g.label, level: g.w / max > 0.6 ? 'Strong' : g.w / max > 0.25 ? 'Moderate' : 'Weak' }));
 }
 
 function RecommendationCard({ rec }: { rec: Recommendation }) {

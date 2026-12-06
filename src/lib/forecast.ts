@@ -7,14 +7,16 @@
  * forecast. Future data is never used to predict the past.
  */
 import { mean, sd, sum } from './util';
+import type { Exog } from './live';
 
-export type ModelId = 'ma' | 'ses' | 'holt' | 'hw';
+export type ModelId = 'ma' | 'ses' | 'holt' | 'hw' | 'reg';
 
 export const MODEL_NAMES: Record<ModelId, string> = {
   ma: '8-week moving average',
   ses: 'Simple exponential smoothing',
   holt: "Holt's damped trend",
   hw: 'Holt-Winters (additive, 52-week season)',
+  reg: 'Linear regression (demand lags + season + weather)',
 };
 
 interface Fit {
@@ -131,12 +133,90 @@ function fitHW(y: number[], m = 52): Fit | null {
   };
 }
 
-function fitModel(id: ModelId, y: number[]): Fit | null {
+
+/* ----------------------- linear regression (ridge) -------------------- */
+/**
+ * Predicts week t from: last week's demand, the 4-week average, seasonal terms
+ * (sine/cosine of week of year) and, when live weather is connected, that week's
+ * rainfall, the previous week's rainfall and mean temperature (NASA POWER).
+ * Features are standardised and fitted by ridge-regularised least squares.
+ * Multi-week forecasts are recursive: each prediction feeds the next week's lags.
+ */
+export const REG_FEATURES_BASE = ['lag1', 'avg4', 'sin52', 'cos52'];
+export const REG_FEATURES_WEATHER = ['rain', 'rainLag1', 'temp'];
+
+function regRow(y: number[], t: number, ex: Exog, useW: boolean): number[] {
+  const w = ex.woy[t] ?? ((ex.woy[ex.woy.length - 1] ?? 1) + t - ex.woy.length + 1);
+  const ang = (2 * Math.PI * w) / 52;
+  const row = [y[t - 1], mean(y.slice(t - 4, t)), Math.sin(ang), Math.cos(ang)];
+  if (useW) {
+    const r = ex.rain!, tp = ex.temp!;
+    const at = (a: number[], i: number) => a[Math.min(Math.max(i, 0), a.length - 1)];
+    row.push(at(r, t), at(r, t - 1), at(tp, t));
+  }
+  return row;
+}
+
+function solve(A: number[][], b: number[]): number[] {
+  const n = b.length;
+  const M = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    const d = M[c][c] || 1e-12;
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / d;
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((r, i) => r[n] / (r[i] || 1e-12));
+}
+
+function fitReg(y: number[], ex?: Exog): Fit | null {
+  if (!ex || y.length < 30) return null;
+  const useW = !!(ex.rain && ex.temp && ex.rain.length >= y.length);
+  const names = useW ? [...REG_FEATURES_BASE, ...REG_FEATURES_WEATHER] : REG_FEATURES_BASE;
+  const X: number[][] = [];
+  const Y: number[] = [];
+  for (let t = 4; t < y.length; t++) { X.push(regRow(y, t, ex, useW)); Y.push(y[t]); }
+  const k = names.length;
+  const mu = names.map((_, j) => mean(X.map((r) => r[j])));
+  const sg = names.map((_, j) => sd(X.map((r) => r[j])) || 1);
+  const yMu = mean(Y);
+  const Z = X.map((r) => r.map((v, j) => (v - mu[j]) / sg[j]));
+  const lambda = 2;
+  const A = Array.from({ length: k }, (_, i) => Array.from({ length: k }, (_, j) => sum(Z.map((r) => r[i] * r[j])) + (i === j ? lambda : 0)));
+  const b = Array.from({ length: k }, (_, i) => sum(Z.map((r, n) => r[i] * (Y[n] - yMu))));
+  const beta = solve(A, b);
+  const predict = (row: number[]) => yMu + sum(row.map((v, j) => beta[j] * ((v - mu[j]) / sg[j])));
+  const fitted = y.map((_, t) => (t >= 4 ? predict(regRow(y, t, ex, useW)) : NaN));
+  const fy = fitted.slice(4);
+  const ssRes = sum(Y.map((v, i) => (v - fy[i]) ** 2));
+  const ssTot = sum(Y.map((v) => (v - yMu) ** 2)) || 1;
+  const params: Record<string, number> = {};
+  names.forEach((nm, j) => { params[`β_${nm}`] = Math.round(beta[j] * 100) / 100; });
+  params['R²'] = Math.round((1 - ssRes / ssTot) * 1000) / 1000;
+  params['λ'] = lambda;
+  return {
+    fitted,
+    forecast: (h) => {
+      const ext = y.slice();
+      for (let i = 0; i < h; i++) ext.push(Math.max(0, predict(regRow(ext, ext.length, ex, useW))));
+      return ext.slice(y.length);
+    },
+    params,
+  };
+}
+
+function fitModel(id: ModelId, y: number[], ex?: Exog): Fit | null {
   switch (id) {
     case 'ma': return y.length >= 10 ? fitMA(y) : null;
     case 'ses': return y.length >= 6 ? fitSES(y) : null;
     case 'holt': return y.length >= 8 ? fitHolt(y) : null;
     case 'hw': return fitHW(y);
+    case 'reg': return fitReg(y, ex);
   }
 }
 
@@ -205,7 +285,7 @@ export function detectAnomaly(y: number[], fitted: number[], residualSd: number)
 
 const cache = new Map<string, ForecastResult>();
 
-export function forecastSeries(series: number[], horizon = 12, testWeeks = 12, cacheKey?: string): ForecastResult {
+export function forecastSeries(series: number[], horizon = 12, testWeeks = 12, cacheKey?: string, exog?: Exog): ForecastResult {
   const key = cacheKey ? `${cacheKey}|${horizon}|${series.length}|${sum(series)}` : '';
   if (key && cache.has(key)) return cache.get(key)!;
 
@@ -213,19 +293,21 @@ export function forecastSeries(series: number[], horizon = 12, testWeeks = 12, c
   const n = y.length;
   const train = y.slice(0, n - testWeeks);
   const test = y.slice(n - testWeeks);
-  const ids: ModelId[] = ['ma', 'ses', 'holt', 'hw'];
+  const ids: ModelId[] = ['ma', 'ses', 'holt', 'hw', 'reg'];
+  const regName = exog?.rain ? MODEL_NAMES.reg : 'Linear regression (demand lags + season)';
+  const nameOf = (id: ModelId) => (id === 'reg' ? regName : MODEL_NAMES[id]);
 
   const candidates = ids.map((id) => {
-    const f = fitModel(id, train);
-    if (!f) return { model: id, name: MODEL_NAMES[id], holdout: null as Metrics | null, pred: [] as number[] };
+    const f = fitModel(id, train, exog);
+    if (!f) return { model: id, name: nameOf(id), holdout: null as Metrics | null, pred: [] as number[] };
     const pred = f.forecast(testWeeks).map((v) => Math.max(0, v));
-    return { model: id, name: MODEL_NAMES[id], holdout: metrics(test, pred), pred };
+    return { model: id, name: nameOf(id), holdout: metrics(test, pred), pred };
   });
   const valid = candidates.filter((c) => c.holdout);
   valid.sort((a, b) => a.holdout!.mape - b.holdout!.mape);
   const chosen = valid[0];
 
-  const full = fitModel(chosen.model, y)!;
+  const full = fitModel(chosen.model, y, exog)!;
   const fc = full.forecast(horizon).map((v) => Math.max(0, v));
   const resid = y.map((v, i) => v - full.fitted[i]).filter((v) => !isNaN(v));
   const rs = sd(resid);

@@ -155,7 +155,7 @@ function DataTab() {
               <tr key={s.id}>
                 <td className="strong">{s.name}</td>
                 <td className="small">{s.provides}</td>
-                <td><Badge tone={s.status === 'Imported' ? 'teal' : s.status === 'Demo values' || s.status === 'Synthetic' ? 'violet' : 'grey'}>{s.status}</Badge></td>
+                <td><Badge tone={s.status === 'Imported' || s.status === 'Live' ? 'teal' : s.status === 'Demo values' || s.status === 'Synthetic' ? 'violet' : 'grey'}>{s.status}</Badge></td>
                 <td className="hide-sm small">{s.period}</td>
                 <td className="hide-sm small">{s.lastUpdated}</td>
                 <td className="hide-sm small">{s.url ? <a href={s.url} target="_blank" rel="noreferrer" className="row" style={{ gap: 4 }}>{s.publisher} <LuExternalLink size={11} /></a> : s.publisher}</td>
