@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   LuLayoutGrid, LuBrainCircuit, LuPackage, LuShoppingCart, LuNetwork, LuRadar, LuLeaf, LuSettings, LuPlus, LuBell, LuSearch,
   LuLogOut, LuHospital, LuPackageMinus, LuPackagePlus, LuSend, LuFileText, LuFlaskConical, LuUserCog, LuTriangleAlert, LuCircleCheck,
@@ -9,6 +9,7 @@ import { allRecommendations, facility } from '../lib/engine';
 import type { RoleId } from '../types';
 import { initials } from '../lib/util';
 import { Brand } from './Brand';
+import { PageScrollUI } from './ui';
 
 const NAV: { page: Page; label: string; icon: ReactNode }[] = [
   { page: 'overview', label: 'Overview', icon: <LuLayoutGrid /> },
@@ -39,6 +40,30 @@ export function Layout({ page, children }: { page: Page; children: ReactNode }) 
   const critical = recs.filter((r) => r.risk === 'critical').length;
   const incoming = db.transfers.filter((t) => t.supplyingFacilityId === fid && t.status === 'Submitted').length;
   const [fab, setFab] = useState(false);
+  const railRef = useRef<HTMLDivElement>(null);
+  const [ind, setInd] = useState<{ x: number; y: number; h: boolean; show: boolean }>({ x: 0, y: 0, h: false, show: false });
+  const [bump, setBump] = useState(0);
+
+  // Slide the pop-out indicator to the active section.
+  useLayoutEffect(() => {
+    const place = () => {
+      const rail = railRef.current;
+      const btn = rail?.querySelector<HTMLElement>('.rail-item.active');
+      if (!rail || !btn || btn.offsetWidth === 0 || btn.offsetParent === null) { setInd((v) => ({ ...v, show: false })); return; }
+      const horizontal = getComputedStyle(rail).flexDirection === 'row';
+      let x = btn.offsetLeft + btn.offsetWidth / 2;
+      let y = btn.offsetTop + btn.offsetHeight / 2;
+      let p = btn.offsetParent as HTMLElement | null;
+      while (p && p !== rail) { x += p.offsetLeft; y += p.offsetTop; p = p.offsetParent as HTMLElement | null; }
+      setInd({ x, y, h: horizontal, show: true });
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    if (railRef.current) ro.observe(railRef.current);
+    window.addEventListener('resize', place);
+    return () => { ro.disconnect(); window.removeEventListener('resize', place); };
+  }, [page, critical, incoming]);
+  useEffect(() => setBump((b) => b + 1), [page]);
 
   return (
     <div className="shell">
@@ -46,7 +71,10 @@ export function Layout({ page, children }: { page: Page; children: ReactNode }) 
         <button className="rail-logo" onClick={() => navigate('overview')} aria-label="MedBridge home" style={{ border: 0 }}>
           <Brand size={34} />
         </button>
-        <div className="rail">
+        <div className="rail" ref={railRef}>
+          <span key={bump} className={`rail-indicator ${ind.h ? 'h' : 'v'} ${ind.show ? '' : 'hidden'}`} style={{ ['--ix' as string]: `${ind.x}px`, ['--iy' as string]: `${ind.y}px` }} aria-hidden>
+            <span className="rail-indicator-pop" />
+          </span>
           {NAV.slice(0, 1).map((n) => <RailItem key={n.page} {...n} active={page === n.page} />)}
           <div style={{ position: 'relative' }}>
             <button className="rail-fab" onClick={() => setFab((v) => !v)} aria-label="Quick actions" aria-expanded={fab}><LuPlus /></button>
@@ -63,6 +91,7 @@ export function Layout({ page, children }: { page: Page; children: ReactNode }) 
           </div>
         </div>
       </nav>
+      <PageScrollUI />
       <main className="main">
         <TopBar page={page} facilityName={me.name} facilityLga={`${me.lga}, ${me.state}`} />
         <div key={page} className="page-enter">{children}</div>

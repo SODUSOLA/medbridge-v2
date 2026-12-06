@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   LuSearch, LuSend, LuCheck, LuX, LuTruck, LuPackageCheck, LuShieldCheck, LuSnowflake, LuMapPin, LuPlus, LuRefreshCw, LuArchive,
-  LuPhone, LuMail, LuBadgeCheck, LuHourglass, LuFlaskConical, LuRoute, LuInfo,
+  LuPhone, LuMail, LuBadgeCheck, LuHourglass, LuFlaskConical, LuRoute, LuInfo, LuSiren,
 } from 'react-icons/lu';
 import { useStore, can } from '../store';
-import { facility as getFacility, findMatches, listingEligibility, product as getProduct, recommend, stockView, type Match } from '../lib/engine';
+import { allRecommendations, facility as getFacility, findMatches, listingEligibility, product as getProduct, recommend, stockView, type Match } from '../lib/engine';
 import { daysBetween, fmtDate, fmtDateTime, fmtNum, haversineKm, sum, todayISO } from '../lib/util';
 import { navigate } from '../router';
-import { Badge, Card, Empty, Field, Modal, Notice, ProgressBar, Tabs } from '../components/ui';
+import { Badge, Card, Empty, Field, Modal, Notice, ProgressBar, Tabs, ScrollX } from '../components/ui';
 import { LagosMap, type MapPin } from '../components/maps';
+import { ActiveCentres, SOSCard, SOSModal } from '../components/Emergency';
 import type { TransferRequest, TransferStatus } from '../types';
 
 type Tab = 'find' | 'requests' | 'listings' | 'directory';
@@ -20,8 +21,16 @@ export function Network({ params }: { params: Record<string, string> }) {
   useEffect(() => { if (params.tab) setTab(params.tab as Tab); }, [params.tab]);
   const open = db.transfers.filter((t) => (t.requestingFacilityId === fid || t.supplyingFacilityId === fid) && !['Completed', 'Declined', 'Cancelled'].includes(t.status));
   const myListings = db.listings.filter((l) => l.facilityId === fid && l.status !== 'Withdrawn');
+  const [sos, setSos] = useState<{ product?: string; qty?: string } | null>(null);
+  useEffect(() => { if (params.sos) setSos({ product: params.sos, qty: params.qty }); }, [params.sos, params.qty]);
+  const urgentProduct = useMemo(() => allRecommendations(db, fid).find((r) => r.risk === 'critical')?.productId, [db, fid]);
   return (
     <div>
+      <div className="grid net-top">
+        <SOSCard onOpen={(product) => setSos({ product })} />
+        <ActiveCentres productId={params.product || urgentProduct} />
+      </div>
+      <div className="mt" />
       <Notice tone="info" icon={<LuShieldCheck size={16} />}>
         <span className="hide-sm">MedBridge is a coordination and discovery network, <b>not a marketplace</b>. Every transfer needs authorised approval at both facilities and pharmacist verification, and must follow applicable Nigerian regulatory, pharmaceutical, storage and facility requirements. Expired, recalled or short-dated products cannot be listed.</span>
         <span className="mobile-inline"><b>Not a marketplace.</b> Transfers need approval at both facilities and pharmacist verification; expired, recalled or short-dated stock can’t be listed.</span>
@@ -38,6 +47,7 @@ export function Network({ params }: { params: Record<string, string> }) {
         {tab === 'listings' && <ListingsTab initialProduct={params.product} />}
         {tab === 'directory' && <DirectoryTab focus={params.facility} />}
       </Card>
+      {sos && <SOSModal initialProduct={sos.product} initialQty={sos.qty} onClose={() => { setSos(null); if (params.sos) navigate('network', { tab: 'requests' }); }} />}
     </div>
   );
 }
@@ -255,6 +265,7 @@ function TransferCard({ t, highlight }: { t: TransferRequest; highlight?: boolea
             <Badge tone={t.urgency === 'Critical' ? 'red' : t.urgency === 'Urgent' ? 'amber' : 'grey'}>{t.urgency}</Badge>
             <Badge tone={t.status === 'Completed' ? 'teal' : t.status === 'Declined' || t.status === 'Cancelled' ? 'red' : 'blue'}>{t.status}</Badge>
             {p.coldChain && <Badge tone="blue" icon={<LuSnowflake />}>2–8 °C</Badge>}
+            {t.sos && <span className="sos-tag sm">SOS</span>}
           </div>
           <div className="small muted" style={{ marginTop: 3 }}>{t.ref} · {sup.short} → {req.short} · {haversineKm(sup.lat, sup.lon, req.lat, req.lon).toFixed(1)} km · batch {t.batchNo} · exp {t.expiry ? fmtDate(t.expiry) : '—'}</div>
           {t.note && <div className="small" style={{ marginTop: 6, color: 'var(--ink-2)' }}>“{t.note}”</div>}
@@ -278,6 +289,9 @@ function TransferCard({ t, highlight }: { t: TransferRequest; highlight?: boolea
               <span className="small muted">Waiting for {otherName} to {next.verb.toLowerCase()}.</span>
               <button className="btn sm" onClick={() => advance('other')} title="Demo only: simulate the other facility’s action"><LuFlaskConical /> Simulate {otherName} (demo)</button>
             </>
+          )}
+          {!iAmSupplier && !t.sos && ['Submitted', 'Receiver approved'].includes(t.status) && can(session!.role, 'network.request') && (
+            <button className="btn sm danger" onClick={() => navigate('network', { tab: 'requests', sos: t.productId, qty: String(t.qty) })} title="No response yet? Broadcast an SOS to other nearby facilities"><LuSiren /> No response? SOS</button>
           )}
           {!iAmSupplier && ['Submitted', 'Receiver approved', 'Supplier approved'].includes(t.status) && can(session!.role, 'network.request') && (
             <button className="btn sm ghost" onClick={() => actions.advanceTransfer(t.id, 'Cancelled', actor('me'), 'Cancelled by requesting facility')}>Cancel request</button>
@@ -332,7 +346,7 @@ function ListingsTab({ initialProduct }: { initialProduct?: string }) {
         {allowed && <button className="btn sm primary" disabled={!share} onClick={() => setAdding(true)}><LuPlus /> List surplus</button>}
       </div>
       {!share && <div style={{ marginBottom: 12 }}><Notice tone="warn">Surplus sharing is turned off in Settings, so other facilities cannot see listings from you.</Notice></div>}
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th>Product</th><th className="r">Qty</th><th>Batch</th><th>Expiry</th><th>Status</th><th className="hide-sm">Last confirmed</th><th className="hide-sm">Requests</th>{allowed && <th />}</tr></thead>
           <tbody>
@@ -359,7 +373,7 @@ function ListingsTab({ initialProduct }: { initialProduct?: string }) {
             {!mine.length && <tr><td colSpan={8}><Empty title="No listings">List eligible surplus to help nearby facilities and reduce expiry waste.</Empty></td></tr>}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       {adding && <ListingModal initial={initialProduct} onClose={() => setAdding(false)} />}
     </div>
   );
@@ -414,7 +428,7 @@ function DirectoryTab({ focus }: { focus?: string }) {
   return (
     <div className="grid g-main-r">
       <LagosMap pins={pins} height={420} from={me} to={sel && sel !== fid ? getFacility(db, sel) : undefined} onSelect={(f) => setSel(f.id)} />
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th>Facility</th><th className="hide-sm hide-lg">Type</th><th>Location</th><th className="r">Distance</th><th>Status</th><th className="r hide-sm">Listings</th></tr></thead>
           <tbody>
@@ -431,7 +445,7 @@ function DirectoryTab({ focus }: { focus?: string }) {
           </tbody>
         </table>
         <div className="xs muted mt-sm">Facilities are fictional demonstration records. In production, identities would be checked against the Nigeria Health Facility Registry.</div>
-      </div>
+      </ScrollX>
     </div>
   );
 }

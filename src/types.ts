@@ -25,6 +25,13 @@ export interface Facility {
   catchment: number;
   scenario?: string;
   hasInventory: boolean;
+  /** Pharmacy opening hours (demo). */
+  open24h: boolean;
+  hours: [number, number];
+  /** Direct pharmacy/emergency line for urgent resource calls (demo number). */
+  emergencyLine: string;
+  /** Typical time to respond to a network request, in minutes (demo). */
+  avgResponseMins: number;
 }
 
 export interface Product {
@@ -150,6 +157,8 @@ export interface TransferRequest {
   expiry?: string;
   createdAt: string;
   note?: string;
+  /** Sent as part of an SOS emergency broadcast. */
+  sos?: boolean;
   history: { status: TransferStatus; at: string; by: string; note?: string }[];
 }
 

@@ -8,7 +8,8 @@ import { allRecommendations, facility, findMatches, weekDates } from '../lib/eng
 import { buildAlerts, type Alert } from '../lib/alerts';
 import { addDays, fmtDate, fmtNaira, fmtNum, mean, relTime, sum } from '../lib/util';
 import { navigate } from '../router';
-import { Badge, Card, Confidence, Empty, Kpi, RiskBadge, Seg } from '../components/ui';
+import { Badge, Card, Confidence, Empty, Kpi, RiskBadge, Seg, ScrollX, ShowMore } from '../components/ui';
+import { SourceChips } from '../components/SourceChip';
 import { ForecastChart, ForecastLegend, Gauge } from '../components/charts';
 import { LagosMap, type MapPin } from '../components/maps';
 
@@ -119,28 +120,27 @@ export function Overview(_: { params: Record<string, string> }) {
 
         <Card title="Critical alerts" sub={`${alerts.length} items need attention`} actions={<Badge tone={alerts.some((a) => a.severity === 'critical') ? 'red' : 'teal'}>{alerts.filter((a) => a.severity === 'critical').length} critical</Badge>}>
           {!alerts.length && <Empty title="All clear" icon={<LuCircleCheck size={22} />}>No stockout, expiry, signal or supplier alerts right now.</Empty>}
-          <div style={{ maxHeight: 520, overflow: 'auto', marginRight: -6, paddingRight: 6 }}>
-            {alerts.slice(0, 7).map((a) => (
-              <div key={a.id} className={`alert-item sev-${a.severity}`}>
-                <div className="alert-ico">{ALERT_ICON[a.kind]}</div>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <h4>{a.title}</h4>
-                  <div className="why"><b>What:</b> {a.what}</div>
-                  <div className="why"><b>Why it matters:</b> {a.why}</div>
-                  <button className="act" style={{ border: 0, background: 'transparent', padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => navigate(a.go.page, a.go.params)}>
-                    <LuArrowRight size={14} style={{ flex: 'none', marginTop: 2 }} /> {a.action}
-                  </button>
-                </div>
+          <ShowMore items={alerts} initial={4} label="alerts" render={(a) => (
+            <div key={a.id} className={`alert-item sev-${a.severity}`}>
+              <div className="alert-ico">{ALERT_ICON[a.kind]}</div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <h4>{a.title}</h4>
+                <div style={{ margin: '5px 0 2px' }}><SourceChips ids={a.sources} lead="Source" /></div>
+                <div className="why"><b>What:</b> {a.what}</div>
+                <div className="why"><b>Why it matters:</b> {a.why}</div>
+                <button className="act" style={{ border: 0, background: 'transparent', padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => navigate(a.go.page, a.go.params)}>
+                  <LuArrowRight size={14} style={{ flex: 'none', marginTop: 2 }} /> {a.action}
+                </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )} />
         </Card>
       </div>
 
       <div className="grid g-main mt">
         <Card title="Procurement priorities" sub="Products needing procurement review, by risk" actions={<button className="btn sm" onClick={() => navigate('procurement')}>All recommendations <LuArrowRight /></button>} className="flush" >
           <div style={{ padding: '0 20px 6px' }} />
-          <div className="table-wrap">
+          <ScrollX className="table-wrap">
             <table className="t stack">
               <thead><tr><th style={{ paddingLeft: 20 }}>Product</th><th>Risk</th><th className="r hide-lg">Stock</th><th className="r">Days left</th><th className="r">Suggested qty</th><th>Order by</th><th className="r hide-sm" style={{ paddingRight: 20 }}>Est. cost</th></tr></thead>
               <tbody>
@@ -158,7 +158,7 @@ export function Overview(_: { params: Record<string, string> }) {
                 {!toBuy.length && <tr><td colSpan={7}><Empty title="Nothing to order">All products are above their reorder points.</Empty></td></tr>}
               </tbody>
             </table>
-          </div>
+          </ScrollX>
         </Card>
         <NetworkCard />
       </div>

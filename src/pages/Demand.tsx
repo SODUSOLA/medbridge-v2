@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  LuSearch, LuSnowflake, LuShoppingCart, LuNetwork, LuCheck, LuX, LuEye, LuDatabase, LuShieldCheck, LuSparkles, LuRadar,
+  LuSearch, LuSnowflake, LuShoppingCart, LuNetwork, LuCheck, LuX, LuEye, LuDatabase, LuShieldCheck, LuRadar,
   LuInfo, LuArrowRight, LuFileText, LuRotateCcw,
 } from 'react-icons/lu';
 import { useStore, can } from '../store';
-import { allRecommendations, completedHistory, recommend, weekDates, type Recommendation } from '../lib/engine';
+import { allRecommendations, assessSignal, completedHistory, facility, findMatches, recommend, signalChange, weekDates, type Recommendation } from '../lib/engine';
+import { SOURCE_META, type SourceId } from '../lib/sources';
+import { SourceChip, SourceChips, SourceIcon } from '../components/SourceChip';
 import { addDays, fmtDate, fmtNaira, fmtNum, fmtPct, sum } from '../lib/util';
 import { SIGNAL_MAPPING } from '../data/seed';
 import { navigate } from '../router';
-import { Badge, Card, Confidence, Empty, Notice, RiskBadge, Seg } from '../components/ui';
+import { Badge, Card, Confidence, Empty, Notice, RiskBadge, Seg, ScrollX, ShowMore } from '../components/ui';
 import { ForecastChart, ForecastLegend, Sparkline } from '../components/charts';
 
 export function Demand({ params }: { params: Record<string, string> }) {
@@ -17,17 +19,22 @@ export function Demand({ params }: { params: Record<string, string> }) {
   const recs = useMemo(() => allRecommendations(db, fid), [db, fid]);
   const [q, setQ] = useState('');
   const [risk, setRisk] = useState<'all' | 'risk' | 'trend'>('all');
+  const [src, setSrc] = useState<SourceId | null>(null);
   const pid = params.product && recs.some((r) => r.productId === params.product) ? params.product : recs[0]?.productId;
   const rec = useMemo(() => (pid ? recommend(db, fid, pid) : null), [db, fid, pid]);
 
   const list = recs.filter((r) => `${r.product.name} ${r.product.category}`.toLowerCase().includes(q.toLowerCase()))
-    .filter((r) => risk === 'all' || (risk === 'risk' ? r.risk === 'critical' || r.risk === 'high' : r.forecast.anomaly.direction === 'up'));
+    .filter((r) => risk === 'all' || (risk === 'risk' ? r.risk === 'critical' || r.risk === 'high' : r.forecast.anomaly.direction === 'up'))
+    .filter((r) => !src || r.drivers.includes(src));
+  // Keep the selected product visible even when the list is collapsed.
+  const i = list.findIndex((r) => r.productId === pid);
+  const ordered = i >= 8 ? [list[i], ...list.filter((_, j) => j !== i)] : list;
 
   return (
     <div>
-      <Pipeline />
-      <div className="grid mt" style={{ gridTemplateColumns: 'minmax(0, 330px) minmax(0, 1fr)', alignItems: 'start' }} data-demand-grid>
-        <Card className="flush demand-list" >
+      <SourceInsights recs={recs} active={src} onPick={(id) => { setSrc((cur) => (cur === id ? null : id)); setRisk('all'); }} />
+      <div className="grid mt demand-grid">
+        <Card className="flush demand-list">
           <div style={{ padding: 16, borderBottom: '1px solid var(--line-2)' }}>
             <div className="search" style={{ width: '100%', display: 'flex' }}>
               <LuSearch size={16} />
@@ -36,66 +43,145 @@ export function Demand({ params }: { params: Record<string, string> }) {
             <div style={{ marginTop: 10 }}>
               <Seg value={risk} onChange={setRisk} options={[{ value: 'all', label: `All (${recs.length})` }, { value: 'risk', label: 'At risk' }, { value: 'trend', label: 'Rising' }]} label="Filter" />
             </div>
+            {src && (
+              <div className="row mt-sm" style={{ gap: 6 }}>
+                <span className="xs muted">Flagged by</span><SourceChip id={src} full />
+                <button className="btn xs ghost" onClick={() => setSrc(null)} aria-label="Clear source filter"><LuX /></button>
+              </div>
+            )}
           </div>
-          <div style={{ maxHeight: 'calc(100vh - 260px)', overflow: 'auto', padding: 8 }}>
-            {list.map((r) => (
+          <div style={{ padding: 8 }}>
+            <ShowMore key={`${src}-${risk}-${q}`} items={ordered} initial={8} label="products" render={(r) => (
               <button key={r.productId} onClick={() => navigate('demand', { product: r.productId })} className="row"
                 style={{ width: '100%', border: 0, textAlign: 'left', padding: '10px 10px', borderRadius: 14, background: r.productId === pid ? 'var(--teal-bg)' : 'transparent', cursor: 'pointer' }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="small strong" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.product.name}</div>
-                  <div className="row" style={{ gap: 6, marginTop: 3 }}>
+                  <div className="row" style={{ gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
                     <RiskBadge risk={r.risk} />
                     <span className="xs muted num">{r.daysWithArrivals >= 365 ? '365+' : Math.floor(r.daysWithArrivals)} d left</span>
                   </div>
+                  {r.drivers.filter((d) => d !== 'forecast').length > 0 && <div style={{ marginTop: 5 }}><SourceChips ids={r.drivers.filter((d) => d !== 'forecast')} compact /></div>}
                 </div>
                 <Sparkline values={completedHistory(db, fid, r.productId).slice(-16)} width={84} height={30} color={r.forecast.anomaly.direction === 'up' ? '#D97706' : '#0D9488'} />
               </button>
-            ))}
-            {!list.length && <Empty title="No products match" />}
+            )} />
+            {!list.length && <Empty title="No products match">{src ? 'No products are currently flagged by this source.' : undefined}</Empty>}
           </div>
         </Card>
         {rec ? <Detail rec={rec} /> : <Card><Empty title="Select a product" /></Card>}
       </div>
-      <style>{`@media (min-width: 1081px){ .demand-list{ position: sticky; top: 16px; } } @media (max-width: 1080px){ [data-demand-grid]{ grid-template-columns: minmax(0,1fr) !important; } .demand-list > div:last-child{ max-height: 260px !important; } }`}</style>
     </div>
   );
 }
 
-function Pipeline() {
+/* ----------------------- Intelligence by source ---------------------- */
+function SourceInsights({ recs, active, onPick }: { recs: Recommendation[]; active: SourceId | null; onPick: (id: SourceId) => void }) {
   const { db, session } = useStore();
   const fid = session!.facilityId;
-  const stats = useMemo(() => {
-    const series = Object.values(db.consumption[fid] ?? {});
-    const points = sum(series.map((s) => s.length - 1));
-    const invalid = sum(series.map((s) => s.slice(0, -1).filter((v) => !isFinite(v) || v < 0).length));
-    const recs = allRecommendations(db, fid);
-    const anomalies = sum(recs.map((r) => r.forecast.anomaly.pointFlags.length));
-    return { products: series.length, points, invalid, anomalies, recs: recs.filter((r) => r.suggestedQty > 0).length, signals: db.signals.length };
-  }, [db, fid]);
-  const steps = [
-    { t: 'Collect', d: `${fmtNum(stats.points)} weekly records · ${stats.signals} signals` },
-    { t: 'Validate & clean', d: `${stats.invalid} invalid values` },
-    { t: 'Standardise', d: 'ISO weeks · state names · units' },
-    { t: 'Analyse patterns', d: 'Trend + 52-week seasonality' },
-    { t: 'Detect changes', d: `${stats.anomalies} unusual weeks flagged` },
-    { t: 'Forecast', d: `${stats.products} products · 4 models compared` },
-    { t: 'Estimate demand', d: 'Lead time + review period' },
-    { t: 'Recommend', d: `${stats.recs} explained recommendations` },
-  ];
+  const me = facility(db, fid);
+  const cards = useMemo(() => {
+    const flagged = (id: SourceId) => recs.filter((r) => r.drivers.includes(id)).length;
+    const rising = recs.filter((r) => r.forecast.anomaly.direction === 'up' && r.forecast.anomaly.changePct > 0.1).sort((a, b) => b.forecast.anomaly.changePct - a.forecast.anomaly.changePct);
+    const unusual = sum(recs.map((r) => r.forecast.anomaly.pointFlags.filter((x) => x >= r.forecast.history.length - 12).length));
+    const next4v = sum(recs.map((r) => r.next4 * r.product.unitPrice));
+    const last4v = sum(recs.map((r) => sum(r.forecast.history.slice(-4)) * r.product.unitPrice));
+    const crit = recs.filter((r) => r.risk === 'critical').length;
+    const high = recs.filter((r) => r.risk === 'high').length;
+    const near = recs.filter((r) => r.stock.nearExpiry > 0).length;
+    const expired = recs.filter((r) => r.stock.expired > 0).length;
+    const noTime = recs.filter((r) => r.networkAdvised);
+    const mine = new Set(recs.map((r) => r.productId));
+    const oos = db.suppliers.flatMap((s) => s.catalogue.filter((c) => mine.has(c.productId) && c.availability === 'Out of stock'));
+    const openPOs = db.pos.filter((p) => p.facilityId === fid && (p.status === 'Submitted' || p.status === 'Confirmed')).sort((a, b) => a.expectedAt.localeCompare(b.expectedAt));
+    const assessed = db.signals.map((sg) => assessSignal(db, sg, fid));
+    const supports = assessed.filter((a) => a.verdict === 'Supports demand review');
+    const local = assessed.filter((a) => a.signal.state === me.state);
+    const anyImported = db.signals.some((sg) => sg.origin === 'imported');
+    const atRisk = recs.filter((r) => r.risk === 'critical' || r.risk === 'high');
+    const matches = atRisk.flatMap((r) => findMatches(db, fid, r.productId, Math.max(1, r.suggestedQty)).filter((m) => m.eligible).map((m) => ({ r, m })));
+    const nearest = [...matches].sort((a, b) => a.m.distanceKm - b.m.distanceKm)[0];
+    const groups = [{ label: 'Respiratory', tag: 'respiratory' }, { label: 'Malaria', tag: 'malaria' }, { label: 'Diarrhoeal', tag: 'diarrhoeal' }];
+    const seasonal = groups.map((g) => {
+      const rs = recs.filter((r) => r.product.tags.includes(g.tag));
+      const n = rs[0]?.forecast.history.length ?? 0;
+      const fut = sum(rs.map((r) => sum(r.forecast.forecast.slice(0, 12))));
+      const lastYear = sum(rs.map((r) => sum(r.forecast.history.slice(n - 52, n - 40))));
+      return { label: g.label, change: lastYear > 0 ? fut / lastYear - 1 : 0 };
+    }).sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+    const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    return {
+      consumption: {
+        head: rising.length ? `${pl(rising.length, 'product')} rising` : 'Consumption stable',
+        lines: [
+          rising[0] ? `Fastest rise: ${rising[0].product.name} ${fmtPct(rising[0].forecast.anomaly.changePct, 0, true)} vs prior 12 weeks` : 'No product is up more than 10%',
+          `Next 4 weeks ${fmtPct(last4v ? next4v / last4v - 1 : 0, 0, true)} by value vs last 4 · ${pl(unusual, 'unusual week')} this quarter`,
+        ], count: flagged('consumption'), badge: 'Facility records',
+      },
+      inventory: {
+        head: `${crit} critical · ${high} high risk`,
+        lines: [`${pl(near, 'product')} with stock expiring ≤ ${db.settings[fid].nearExpiryDays} days`, expired ? `${pl(expired, 'product')} holding expired stock` : 'No expired stock on hand'],
+        count: flagged('inventory'), badge: 'Facility records',
+      },
+      procurement: {
+        head: noTime.length ? `${noTime.length} can’t be resupplied in time` : 'Suppliers can meet demand',
+        lines: [
+          noTime[0] ? `${noTime[0].product.name}: fastest delivery ${noTime[0].leadDays} d vs ~${Math.floor(noTime[0].daysWithArrivals)} d of stock` : 'All lead times fit within stock cover',
+          `${pl(oos.length, 'supplier item')} out of stock · ${pl(openPOs.length, 'open PO')}${openPOs[0] ? `, next ${fmtDate(openPOs[0].expectedAt, false)}` : ''}`,
+        ], count: flagged('procurement'), badge: 'POs & suppliers',
+      },
+      signal: {
+        head: supports.length ? `${pl(supports.length, 'signal')} support a review` : 'No signal needs action',
+        lines: [
+          supports[0] ? `${supports[0].signal.disease}, ${supports[0].signal.state} ${fmtPct(signalChange(supports[0].signal), 0, true)} → ${supports[0].products.slice(0, 3).map((p) => p.name.split(' ')[0]).join(', ')}` : `${pl(local.length, 'signal')} in ${me.state}; none matched by rising use here`,
+          `${db.signals.length} signals tracked · context, not proof of demand`,
+        ], count: flagged('signal'), badge: anyImported ? 'Imported' : 'Demo values',
+      },
+      network: {
+        head: `${matches.length} eligible match${matches.length === 1 ? '' : 'es'}`,
+        lines: [
+          nearest ? `Nearest: ${nearest.m.facility.short}, ${nearest.m.distanceKm.toFixed(1)} km (${nearest.r.product.name.split(' ')[0]})` : 'No eligible surplus for at-risk products',
+          `${db.listings.filter((l) => l.status === 'Available' && l.facilityId !== fid).length} active listings across ${db.facilities.filter((f) => f.participating && f.id !== fid).length} facilities`,
+        ], count: flagged('network'), badge: 'Live listings',
+      },
+      weather: {
+        head: seasonal[0] ? `${seasonal[0].label} ${fmtPct(seasonal[0].change, 0, true)} next 12 wk` : 'No seasonal shift',
+        lines: [`Vs same weeks last year (seasonal model on consumption) · ${seasonal.slice(1).map((x) => `${x.label} ${fmtPct(x.change, 0, true)}`).join(' · ')}`, 'NASA POWER rainfall/temperature not connected yet'],
+        count: 0, badge: 'Not connected',
+      },
+    } as Record<SourceId, { head: string; lines: string[]; count: number; badge: string }>;
+  }, [db, fid, recs, me]);
+
+  const order: SourceId[] = ['consumption', 'inventory', 'procurement', 'signal', 'network', 'weather'];
+  const tone = (b: string): 'teal' | 'violet' | 'grey' | 'blue' => (b === 'Demo values' ? 'violet' : b === 'Not connected' ? 'grey' : b === 'Live listings' ? 'blue' : 'teal');
   return (
-    <div className="card" style={{ padding: '14px 18px' }}>
-      <div className="row" style={{ marginBottom: 10 }}>
-        <LuSparkles size={16} className="muted" />
-        <b className="small">Intelligence pipeline</b>
-        <span className="xs muted">Runs in the browser on this facility’s records. Last run: just now</span>
+    <div>
+      <div className="row wrap" style={{ marginBottom: 10, justifyContent: 'space-between' }}>
+        <div>
+          <h3 style={{ fontSize: 16, fontWeight: 800 }}>Intelligence by source</h3>
+          <div className="small muted">What each data source is telling {me.short} right now. Select a card to see the products it flags.</div>
+        </div>
+        <button className="btn sm" onClick={() => navigate('settings', { tab: 'data' })}><LuDatabase /> Data sources</button>
       </div>
-      <div className="pipeline-grid">
-        {steps.map((s, i) => (
-          <div key={s.t} className="stat" style={{ padding: '10px 12px', position: 'relative' }}>
-            <div className="row" style={{ gap: 6 }}><span className="badge b-teal" style={{ padding: '1px 7px' }}>{i + 1}</span><span className="small strong">{s.t}</span></div>
-            <div className="xs muted" style={{ marginTop: 4 }}>{s.d}</div>
-          </div>
-        ))}
+      <div className="src-grid">
+        {order.map((id) => {
+          const c = cards[id];
+          const m = SOURCE_META[id];
+          const clickable = id !== 'weather';
+          return (
+            <button key={id} className={`src-card ${active === id ? 'on' : ''}`} onClick={() => (clickable ? onPick(id) : navigate('settings', { tab: 'data' }))} aria-pressed={clickable ? active === id : undefined}>
+              <div className="row" style={{ gap: 8, width: '100%' }}>
+                <span className={`src-ico src-${m.tone}`}><SourceIcon id={id} /></span>
+                <span className="small strong" style={{ flex: 1, minWidth: 0 }}>{m.label}</span>
+                <Badge tone={tone(c.badge)}>{c.badge}</Badge>
+              </div>
+              <div className="src-head">{c.head}</div>
+              {c.lines.map((l, k) => <div key={k} className="src-line">{l}</div>)}
+              <div className="src-foot">
+                {clickable ? <>{c.count} product{c.count === 1 ? '' : 's'} flagged by this source <LuArrowRight size={13} /></> : <>Import weather data <LuArrowRight size={13} /></>}
+              </div>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -119,7 +205,8 @@ function Detail({ rec }: { rec: Recommendation }) {
   const lastWeek = dates[n - 1];
 
   return (
-    <div className="col" style={{ gap: 18, minWidth: 0 }}>
+    <>
+    <div className="col demand-top" style={{ gap: 18, minWidth: 0 }}>
       <Card>
         <div className="row-top wrap" style={{ gap: 14 }}>
           <div style={{ flex: 1, minWidth: 240 }}>
@@ -129,6 +216,7 @@ function Detail({ rec }: { rec: Recommendation }) {
               {p.coldChain && <Badge tone="blue" icon={<LuSnowflake />}>Cold chain</Badge>}
             </div>
             <div className="muted small" style={{ marginTop: 2 }}>{p.strength} · {p.category} · unit: {p.unit}</div>
+            {rec.drivers.length > 0 && <div style={{ marginTop: 8 }}><SourceChips ids={rec.drivers} lead={rec.risk === 'ok' ? 'Watch from' : 'Flagged by'} full /></div>}
           </div>
           <div className="row wrap">
             <button className="btn" onClick={() => navigate('inventory', { product: p.id })}>View stock</button>
@@ -171,17 +259,17 @@ function Detail({ rec }: { rec: Recommendation }) {
         )}
       </Card>
 
-      <div className="grid g-2 g-detail">
+    </div>
+      <div className="demand-bottom">
         <RecommendationCard rec={rec} />
-        <div className="col" style={{ gap: 18 }}>
           <Card title="Model selection" sub="Time-based train/test split · no future data used">
-            <div className="table-wrap">
+            <ScrollX className="table-wrap">
               <table className="t stack">
                 <thead><tr><th>Model</th><th className="r">MAPE</th><th className="r">MAE</th><th className="r">RMSE</th></tr></thead>
                 <tbody>
                   {f.candidates.map((c) => (
                     <tr key={c.model} className={c.model === f.model ? 'sel' : ''}>
-                      <td><span className="semi">{c.name}</span>{c.model === f.model && <> <Badge tone="teal" icon={<LuCheck />}>Selected</Badge></>}</td>
+                      <td><div className="semi">{c.name}</div>{c.model === f.model && <div style={{ marginTop: 4 }}><Badge tone="teal" icon={<LuCheck />}>Selected</Badge></div>}</td>
                       <td className="r num">{c.holdout ? fmtPct(c.holdout.mape, 1) : '—'}</td>
                       <td className="r num">{c.holdout ? fmtNum(c.holdout.mae, 1) : '—'}</td>
                       <td className="r num">{c.holdout ? fmtNum(c.holdout.rmse, 1) : '—'}</td>
@@ -189,7 +277,7 @@ function Detail({ rec }: { rec: Recommendation }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollX>
             <div className="divider" />
             <dl className="kv">
               <dt>Training window</dt><dd>Weeks 1–{f.trainWeeks} ({fmtDate(dates[0], false)} – {fmtDate(dates[f.trainWeeks - 1])})</dd>
@@ -201,9 +289,8 @@ function Detail({ rec }: { rec: Recommendation }) {
             <Notice tone="grey"><span className="small">{f.explanation}</span></Notice>
           </Card>
           <SignalsCard rec={rec} />
-        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -246,7 +333,7 @@ function RecommendationCard({ rec }: { rec: Recommendation }) {
       )}
 
       <dl className="kv mt">
-        <dt>Product</dt><dd>{p.name} ({p.strength})</dd>
+        <dt>Product</dt><dd>{p.name}<div className="xs muted" style={{ fontWeight: 500 }}>{p.strength}</div></dd>
         <dt>Current usable stock</dt><dd className="num">{fmtNum(rec.stock.usable)} {u}</dd>
         <dt>Historical consumption</dt><dd className="num">{fmtNum(sum(hist.slice(-12)))} in last 12 wk</dd>
         <dt>Forecast consumption</dt><dd className="num">{fmtNum(rec.next4)} next 4 wk</dd>
@@ -258,7 +345,7 @@ function RecommendationCard({ rec }: { rec: Recommendation }) {
       </dl>
       <div className="divider" />
       <div className="small strong">Supporting evidence</div>
-      <ul className="evidence">{rec.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>
+      <ul className="ev-list">{rec.evidence.map((e, i) => <li key={i}><SourceChip id={e.source} /><span>{e.text}</span></li>)}</ul>
       <div className="small muted mt-sm"><LuInfo size={13} style={{ verticalAlign: -2 }} /> {rec.confidenceNote}</div>
       <div className="divider" />
       {decision ? (

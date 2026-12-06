@@ -7,7 +7,8 @@ import { useStore, can } from '../store';
 import { allRecommendations, product as getProduct, supplier as getSupplier, supplierOptions, type Recommendation } from '../lib/engine';
 import { downloadFile, fmtDate, fmtDateTime, fmtNaira, fmtNum, sum, toCSV, todayISO } from '../lib/util';
 import { navigate } from '../router';
-import { Badge, Card, Confidence, Drawer, Empty, Field, Modal, Notice, RiskBadge, Tabs } from '../components/ui';
+import { SourceChip } from '../components/SourceChip';
+import { Badge, Card, Confidence, Drawer, Empty, Field, Modal, Notice, RiskBadge, Tabs, ScrollX } from '../components/ui';
 import type { POStatus, PurchaseOrder } from '../types';
 
 const PO_TONE: Record<POStatus, 'grey' | 'blue' | 'amber' | 'teal' | 'red'> = { Draft: 'grey', Submitted: 'amber', Confirmed: 'blue', Delivered: 'teal', Cancelled: 'red' };
@@ -64,7 +65,7 @@ function RecsTab({ recs, focus }: { recs: Recommendation[]; focus?: string }) {
         <select className="select sm" style={{ width: 210 }} value={show} onChange={(e) => setShow(e.target.value as never)} aria-label="Show"><option value="needed">Needs ordering</option><option value="all">All products</option></select>
         {!allowed && <span className="small muted row"><LuShieldCheck size={14} /> View only for your role</span>}
       </div>
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th className="hide-stack" /><th>Product</th><th>Risk</th><th className="r">Stock</th><th className="r hide-sm hide-lg">On order</th><th className="r hide-sm hide-md">Forecast 4 wk</th><th className="r">Suggested</th><th className="hide-sm hide-md">Supplier · lead</th><th>Order by</th><th className="hide-sm hide-lg">Confidence</th><th>Decision</th></tr></thead>
           <tbody>
@@ -102,7 +103,7 @@ function RecsTab({ recs, focus }: { recs: Recommendation[]; focus?: string }) {
                         <div className="grid g-2" style={{ gap: 18 }}>
                           <div>
                             <div className="small strong">Supporting evidence</div>
-                            <ul className="evidence">{r.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>
+                            <ul className="ev-list">{r.evidence.map((e, i) => <li key={i}><SourceChip id={e.source} /><span>{e.text}</span></li>)}</ul>
                           </div>
                           <div>
                             <dl className="kv">
@@ -130,7 +131,7 @@ function RecsTab({ recs, focus }: { recs: Recommendation[]; focus?: string }) {
             {!list.length && <tr><td colSpan={11}><Empty title="No procurement needed">All products are above their reorder points.</Empty></td></tr>}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
     </div>
   );
 }
@@ -186,7 +187,7 @@ function OrdersTab({ focus, openNew }: { focus?: string; openNew?: boolean }) {
         <span className="spacer" />
         {allowed && <button className="btn sm primary" onClick={() => setCreating(true)}><LuPlus /> New purchase order</button>}
       </div>
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th>PO number</th><th>Supplier</th><th>Items</th><th className="r">Total</th><th>Status</th><th className="hide-sm">Created</th><th className="hide-sm">Expected</th><th /></tr></thead>
           <tbody>
@@ -205,7 +206,7 @@ function OrdersTab({ focus, openNew }: { focus?: string; openNew?: boolean }) {
             {!pos.length && <tr><td colSpan={8}><Empty title="No purchase orders">Approve a recommendation or create a new order.</Empty></td></tr>}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       {po && <PODrawer po={po} onClose={() => setSel(null)} />}
       {creating && <NewPOModal onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setSel(id); }} />}
     </div>
@@ -225,7 +226,7 @@ function PODrawer({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
           {steps.map((s, i) => <div key={s} className={`step ${i < cur || po.status === 'Delivered' ? 'done' : i === cur ? 'cur' : ''}`}><span className="c">{i < cur || po.status === 'Delivered' ? <LuCheck size={14} /> : i + 1}</span><span className="lbl">{s}</span></div>)}
         </div>
       )}
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th>Item</th><th className="r">Qty</th><th className="r">Price</th><th className="r">Total</th></tr></thead>
           <tbody>
@@ -233,7 +234,7 @@ function PODrawer({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
             <tr><td colSpan={3} className="r strong">Total</td><td className="r num strong">{fmtNaira(poTotal(po))}</td></tr>
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       <dl className="kv mt">
         <dt>Expected delivery</dt><dd>{fmtDate(po.expectedAt)}</dd>
         <dt>Supplier contact</dt><dd>{sup.phone}</dd>
@@ -346,7 +347,7 @@ function SuppliersTab({ initial }: { initial?: string }) {
       <div className="row wrap toolbar" style={{ marginBottom: 12 }}>
         <select className="select" style={{ maxWidth: 360 }} value={pid} onChange={(e) => setPid(e.target.value)} aria-label="Product">{mine.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.strength}</option>)}</select>
       </div>
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th>Supplier</th><th className="r">Unit price</th><th className="r">vs cheapest</th><th className="r">MOQ</th><th className="r">Lead time</th><th>Availability</th><th /></tr></thead>
           <tbody>
@@ -363,7 +364,7 @@ function SuppliersTab({ initial }: { initial?: string }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       <div className="xs muted mt-sm">Supplier records, prices and availability are synthetic demonstration data. As of {fmtDate(todayISO())}.</div>
     </div>
   );

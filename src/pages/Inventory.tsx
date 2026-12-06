@@ -7,7 +7,7 @@ import { useStore, can } from '../store';
 import { product as getProduct, stockView, supplier as getSupplier, completedHistory } from '../lib/engine';
 import { addDays, daysBetween, downloadFile, fmtDate, fmtNaira, fmtNum, toCSV, todayISO } from '../lib/util';
 import { navigate } from '../router';
-import { Badge, Card, Drawer, Empty, Field, Modal, Notice, Tabs } from '../components/ui';
+import { Badge, Card, Drawer, Empty, Field, Modal, Notice, Tabs, ScrollX } from '../components/ui';
 import { ImportModal } from '../components/ImportModal';
 import { Sparkline } from '../components/charts';
 import type { Batch, MovementType } from '../types';
@@ -94,7 +94,7 @@ export function Inventory({ params }: { params: Record<string, string> }) {
         <Tabs value={tab} onChange={setTab} tabs={[{ value: 'products', label: 'Products', count: shown.length }, { value: 'batches', label: 'Batches & expiry' }, { value: 'movements', label: 'Stock movements' }]} />
 
         {tab === 'products' && (
-          <div className="table-wrap">
+          <ScrollX className="table-wrap">
             <table className="t stack">
               <thead><tr><th>Product</th><th className="hide-sm">Category</th><th className="r">Current qty</th><th className="r hide-sm hide-md">Min level</th><th>Status</th><th>Next expiry (FEFO)</th><th className="hide-sm">Supplier</th><th className="hide-sm hide-md">Updated</th><th className="hide-sm hide-md">12-wk use</th></tr></thead>
               <tbody>
@@ -117,7 +117,7 @@ export function Inventory({ params }: { params: Record<string, string> }) {
                 {!shown.length && <tr><td colSpan={9}><Empty title="No products match these filters">Try clearing the search or status filter.</Empty></td></tr>}
               </tbody>
             </table>
-          </div>
+          </ScrollX>
         )}
         {tab === 'batches' && <BatchesTab near={near} onAdjust={(pid, batch) => setModal({ kind: 'adjust', pid, batch })} editable={editable} />}
         {tab === 'movements' && <MovementsTab />}
@@ -232,7 +232,7 @@ function BatchesTab({ near, onAdjust, editable }: { near: number; onAdjust: (pid
   const today = todayISO();
   const all = (db.stock[fid] ?? []).flatMap((it) => it.batches.filter((b) => b.qty > 0).map((b) => ({ b, p: getProduct(db, it.productId) }))).sort((a, b) => a.b.expiry.localeCompare(b.b.expiry));
   return (
-    <div className="table-wrap">
+    <ScrollX className="table-wrap">
       <table className="t stack">
         <thead><tr><th>Batch</th><th>Product</th><th className="r">Qty</th><th>Expiry</th><th className="r">Days left</th><th>State</th><th className="hide-sm">Received</th>{editable && <th />}</tr></thead>
         <tbody>
@@ -253,7 +253,7 @@ function BatchesTab({ near, onAdjust, editable }: { near: number; onAdjust: (pid
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollX>
   );
 }
 
@@ -271,7 +271,7 @@ function MovementsTab() {
         </select>
         <span className="small muted">{list.length} records</span>
       </div>
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th>Date</th><th>Type</th><th>Product</th><th>Batch</th><th className="r">Qty</th><th className="hide-sm">By</th><th className="hide-sm">Note</th></tr></thead>
           <tbody>
@@ -288,7 +288,7 @@ function MovementsTab() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       {list.length > limit && <div className="center mt-sm"><button className="btn sm" onClick={() => setLimit((l) => l + 40)}>Load more</button></div>}
       {!list.length && <Empty title="No movements of this type" />}
     </div>
