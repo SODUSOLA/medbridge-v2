@@ -1,5 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
-import { LuCircleCheck, LuCircleAlert, LuInfo, LuX, LuInbox } from 'react-icons/lu';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { LuCircleCheck, LuCircleAlert, LuInfo, LuX, LuInbox, LuChevronLeft, LuChevronRight, LuChevronDown, LuChevronUp, LuArrowUp } from 'react-icons/lu';
 import type { Risk } from '../lib/engine';
 import { useStore } from '../store';
 
@@ -59,14 +59,16 @@ export function Seg<T extends string>({ value, options, onChange, label }: { val
 
 export function Tabs<T extends string>({ value, tabs, onChange }: { value: T; tabs: { value: T; label: string; count?: number }[]; onChange: (v: T) => void }) {
   return (
-    <div className="tabs" role="tablist">
-      {tabs.map((t) => (
-        <button key={t.value} role="tab" aria-selected={t.value === value} className={t.value === value ? 'on' : ''} onClick={() => onChange(t.value)}>
-          {t.label}
-          {t.count !== undefined && <span className="count">{t.count}</span>}
-        </button>
-      ))}
-    </div>
+    <ScrollX className="tabs" arrows="center">
+      <div className="tabs-inner" role="tablist">
+        {tabs.map((t) => (
+          <button key={t.value} role="tab" aria-selected={t.value === value} className={t.value === value ? 'on' : ''} onClick={() => onChange(t.value)}>
+            {t.label}
+            {t.count !== undefined && <span className="count">{t.count}</span>}
+          </button>
+        ))}
+      </div>
+    </ScrollX>
   );
 }
 
@@ -183,4 +185,112 @@ export function DemoTag({ children = 'Demo data' }: { children?: ReactNode }) {
 export function ProgressBar({ value, tone = 'teal' }: { value: number; tone?: 'teal' | 'amber' | 'red' | 'blue' }) {
   const c = tone === 'teal' ? 'var(--teal-500)' : tone === 'amber' ? 'var(--amber-500)' : tone === 'red' ? 'var(--red-500)' : 'var(--blue-500)';
   return <div className="bar"><i style={{ width: `${Math.max(2, Math.min(100, value * 100))}%`, background: c }} /></div>;
+}
+
+/* ---------------- Horizontal scroller without a visible scrollbar ---------------- */
+export function ScrollX({ className = '', children, arrows = 'top' }: { className?: string; children: ReactNode; arrows?: 'top' | 'center' }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ l: false, r: false });
+  const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
+  const stackable = className.includes('table-wrap');
+  const [stacked, setStacked] = useState(false);
+  const natural = useRef(0);
+  // Tables switch to the stacked card layout whenever they don't fit their container.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!stackable || !el) return;
+    const check = () => {
+      const table = el.querySelector('table.stack');
+      if (!table) return;
+      setStacked((cur) => {
+        if (!cur) {
+          if (el.scrollWidth > el.clientWidth + 2) { natural.current = el.scrollWidth; return true; }
+          return false;
+        }
+        return el.clientWidth < natural.current + 12;
+      });
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    const t = el.querySelector('table');
+    if (t) ro.observe(t);
+    return () => ro.disconnect();
+  }, [stackable, stacked]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const upd = () => setEdges({ l: el.scrollLeft > 2, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+    upd();
+    el.addEventListener('scroll', upd, { passive: true });
+    const ro = new ResizeObserver(upd);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => { el.removeEventListener('scroll', upd); ro.disconnect(); };
+  }, []);
+  const go = (dir: number) => ref.current?.scrollBy({ left: dir * Math.max(160, ref.current.clientWidth * 0.7), behavior: 'smooth' });
+  return (
+    <div className={`sx ${stackable ? 'stackable' : ''} ${stacked ? 'stacked' : ''} ${edges.l && !stacked ? 'fade-l' : ''} ${edges.r && !stacked ? 'fade-r' : ''} sx-${arrows}`}>
+      <div
+        ref={ref}
+        className={`sx-track ${className}`}
+        onPointerDown={(e) => {
+          if (e.pointerType !== 'mouse' || e.button !== 0 || !(edges.l || edges.r)) return;
+          if ((e.target as HTMLElement).closest('button, a, input, select, textarea, label')) return;
+          drag.current = { x: e.clientX, left: ref.current!.scrollLeft, moved: false };
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          const dx = e.clientX - d.x;
+          if (Math.abs(dx) > 4) { d.moved = true; ref.current!.classList.add('dragging'); }
+          ref.current!.scrollLeft = d.left - dx;
+        }}
+        onPointerUp={() => { setTimeout(() => { drag.current = null; ref.current?.classList.remove('dragging'); }, 0); }}
+        onPointerLeave={() => { drag.current = null; ref.current?.classList.remove('dragging'); }}
+        onClickCapture={(e) => { if (drag.current?.moved) { e.stopPropagation(); e.preventDefault(); } }}
+      >
+        {children}
+      </div>
+      {edges.l && !stacked && <button className="sx-btn l" onClick={() => go(-1)} aria-label="Scroll left"><LuChevronLeft /></button>}
+      {edges.r && !stacked && <button className="sx-btn r" onClick={() => go(1)} aria-label="Scroll right"><LuChevronRight /></button>}
+    </div>
+  );
+}
+
+/* ---------------- Page scroll progress + back to top ---------------- */
+export function PageScrollUI() {
+  const [p, setP] = useState(0);
+  useEffect(() => {
+    const on = () => {
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      setP(h > 0 ? Math.min(1, window.scrollY / h) : 0);
+    };
+    on();
+    window.addEventListener('scroll', on, { passive: true });
+    window.addEventListener('resize', on);
+    return () => { window.removeEventListener('scroll', on); window.removeEventListener('resize', on); };
+  }, []);
+  return (
+    <>
+      <div className="scroll-progress" style={{ transform: `scaleX(${p})` }} aria-hidden />
+      <button className={`to-top ${p > 0.08 ? 'show' : ''}`} onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} aria-label="Back to top"><LuArrowUp /></button>
+    </>
+  );
+}
+
+/* ---------------- Show first N items, expand on demand ---------------- */
+export function ShowMore<T>({ items, initial, render, label = 'items' }: { items: T[]; initial: number; render: (t: T, i: number) => ReactNode; label?: string }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, initial);
+  return (
+    <>
+      {shown.map(render)}
+      {items.length > initial && (
+        <button className="show-more" onClick={() => setAll((v) => !v)} aria-expanded={all}>
+          {all ? <><LuChevronUp /> Show fewer</> : <><LuChevronDown /> Show all {items.length} {label}</>}
+        </button>
+      )}
+    </>
+  );
 }

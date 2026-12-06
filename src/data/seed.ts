@@ -4,7 +4,7 @@ import type {
 } from '../types';
 import { addDays, gaussian, mean, mondayOf, mulberry32, parseISO, todayISO, toISO } from '../lib/util';
 
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 export const HISTORY_WEEKS = 104; // two full years of completed weeks
 
 /* ------------------------------------------------------------------ */
@@ -17,39 +17,39 @@ export const FACILITIES: Facility[] = [
     state: 'Lagos', address: '14 Broad Street, Lagos Island', lat: 6.4541, lon: 3.3947, phone: '+234 801 000 1101',
     email: 'pharmacy@ekocentral.demo', verified: 'Verified', participating: true, catchment: 412000,
     scenario: 'Rising demand for diarrhoeal-disease commodities', hasInventory: true,
-  },
+   open24h: true, hours: [0, 24], emergencyLine: '+234 801 000 1199', avgResponseMins: 18, },
   {
     id: 'lekki', name: 'Lekki Coast Specialist Hospital', short: 'Lekki Coast', type: 'Specialist Hospital', lga: 'Eti-Osa',
     state: 'Lagos', address: '7 Admiralty Way, Lekki Phase 1', lat: 6.4478, lon: 3.4723, phone: '+234 801 000 2202',
     email: 'stores@lekkicoast.demo', verified: 'Verified', participating: true, catchment: 286000,
     scenario: 'Holding surplus eligible stock', hasInventory: true,
-  },
+   open24h: true, hours: [0, 24], emergencyLine: '+234 801 000 2299', avgResponseMins: 22, },
   {
     id: 'ikeja', name: 'Ikeja Mainland Medical Centre', short: 'Ikeja Mainland', type: 'Teaching Hospital', lga: 'Ikeja',
     state: 'Lagos', address: '3 Oba Akran Avenue, Ikeja', lat: 6.6018, lon: 3.3515, phone: '+234 801 000 3303',
     email: 'pharmacy@ikejamainland.demo', verified: 'Verified', participating: true, catchment: 538000,
     scenario: 'Urgent request for a maternal-health commodity', hasInventory: true,
-  },
+   open24h: true, hours: [0, 24], emergencyLine: '+234 801 000 3399', avgResponseMins: 15, },
   {
     id: 'surulere', name: 'Surulere Community Health Centre', short: 'Surulere CHC', type: 'Primary Health Centre', lga: 'Surulere',
     state: 'Lagos', address: '21 Adeniran Ogunsanya Street, Surulere', lat: 6.4969, lon: 3.354, phone: '+234 801 000 4404',
     email: 'chc@surulere.demo', verified: 'Verified', participating: true, catchment: 164000, hasInventory: false,
-  },
+   open24h: false, hours: [8, 20], emergencyLine: '+234 801 000 4499', avgResponseMins: 45, },
   {
     id: 'yaba', name: 'Yaba Children & Family Clinic', short: 'Yaba Family', type: 'Private Hospital', lga: 'Yaba',
     state: 'Lagos', address: '9 Herbert Macaulay Way, Yaba', lat: 6.5095, lon: 3.3711, phone: '+234 801 000 5505',
     email: 'admin@yabafamily.demo', verified: 'Verified', participating: true, catchment: 98000, hasInventory: false,
-  },
+   open24h: false, hours: [8, 22], emergencyLine: '+234 801 000 5599', avgResponseMins: 35, },
   {
     id: 'ikorodu', name: 'Ikorodu Riverside Hospital', short: 'Ikorodu Riverside', type: 'General Hospital', lga: 'Ikorodu',
     state: 'Lagos', address: '40 Lagos Road, Ikorodu', lat: 6.6194, lon: 3.5105, phone: '+234 801 000 6606',
     email: 'stores@ikoroduriverside.demo', verified: 'Verified', participating: true, catchment: 351000, hasInventory: false,
-  },
+   open24h: true, hours: [0, 24], emergencyLine: '+234 801 000 6699', avgResponseMins: 40, },
   {
     id: 'badagry', name: 'Badagry Coastal Health Centre', short: 'Badagry Coastal', type: 'Primary Health Centre', lga: 'Badagry',
     state: 'Lagos', address: '2 Marina Road, Badagry', lat: 6.4153, lon: 2.8813, phone: '+234 801 000 7707',
     email: 'phc@badagrycoastal.demo', verified: 'Pending verification', participating: true, catchment: 121000, hasInventory: false,
-  },
+   open24h: false, hours: [8, 18], emergencyLine: '+234 801 000 7799', avgResponseMins: 90, },
 ];
 
 export const PRODUCTS: Product[] = [

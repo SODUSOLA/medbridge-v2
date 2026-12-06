@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { LuUpload, LuDownload, LuFileSpreadsheet, LuCircleCheck } from 'react-icons/lu';
 import { useStore } from '../store';
-import { Badge, Modal, Notice } from './ui';
+import { Badge, Modal, Notice, ShowMore } from './ui';
 import { headerMap, normaliseDate, readTable } from '../lib/sheets';
 import { daysBetween, downloadFile, mondayOf, toCSV, todayISO } from '../lib/util';
 import { matchState, STATES } from '../data/states';
@@ -148,8 +148,8 @@ export function ImportModal({ kind: initial, onClose }: { kind: ImportKind; onCl
             <span className="small muted">{parsed.total} rows read</span>
           </div>
           {parsed.errors.length > 0 && (
-            <div className="notice danger mt-sm" style={{ display: 'block', maxHeight: 160, overflow: 'auto' }}>
-              {parsed.errors.slice(0, 50).map((e, i) => <div key={i} className="small">{e}</div>)}
+            <div className="notice danger mt-sm" style={{ display: 'block' }}>
+              <ShowMore items={parsed.errors.slice(0, 200)} initial={5} label="errors" render={(e, i) => <div key={i} className="small">{e}</div>} />
             </div>
           )}
           {parsed.ok.length > 0 && <div className="small muted mt-sm">Rows with errors are skipped. Valid rows will be applied to {kind === 'signals' ? 'the signal register' : 'this facility only'}.</div>}

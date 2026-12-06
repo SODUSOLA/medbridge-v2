@@ -6,6 +6,7 @@ import type { Batch, CatalogueItem, DB, Facility, Listing, Product, PurchaseOrde
 import { forecastSeries, type ForecastResult } from './forecast';
 import { addDays, clamp, daysBetween, haversineKm, mean, sum, todayISO } from './util';
 import { SIGNAL_MAPPING } from '../data/seed';
+import type { Evidence, SourceId } from './sources';
 
 export const Z: Record<number, number> = { 0.9: 1.2816, 0.95: 1.6449, 0.99: 2.3263 };
 
@@ -142,7 +143,9 @@ export interface Recommendation {
   confidence: 1 | 2 | 3;
   confidenceNote: string;
   forecast: ForecastResult;
-  evidence: string[];
+  evidence: Evidence[];
+  /** Data sources that explain why this product needs attention. */
+  drivers: SourceId[];
   networkAdvised: boolean;
   estCost: number;
   signals: SignalAssessment[];
@@ -220,23 +223,32 @@ export function recommend(db: DB, fid: string, pid: string): Recommendation {
   const signals = relatedSignals(db, fid, pid);
   const networkAdvised = risk === 'critical';
   const u = p.unit + (p.unit.endsWith('s') ? '' : 's');
-  const evidence: string[] = [];
-  evidence.push(`Average use of ${Math.round(avgWeekly).toLocaleString()} ${u}/week over the last 8 weeks (${fc.anomaly.changePct >= 0 ? '+' : ''}${(fc.anomaly.changePct * 100).toFixed(0)}% vs the previous 12 weeks${fc.anomaly.flagged ? ', flagged as unusual' : ''}).`);
-  evidence.push(`Forecast of ${Math.round(sum(weekly.slice(0, 4))).toLocaleString()} ${u} over the next 4 weeks (${fc.modelName}).`);
-  evidence.push(`Usable stock of ${sv.usable.toLocaleString()} ${u} covers about ${Math.max(0, Math.floor(dts))} days at the forecast rate.`);
-  if (arrivals.length) evidence.push(`Incoming: ${arrivals.map((a) => `${a.qty.toLocaleString()} via ${a.ref} (${a.date})`).join('; ')}.`);
-  if (pick) evidence.push(`${inTime.length ? 'Selected' : 'Fastest available'} supplier: ${pick.supplier.name}, lead time ${pick.item.leadDays} days, ₦${pick.item.price.toLocaleString()}/${p.unit}, MOQ ${pick.item.moq}.`);
+  const evidence: Evidence[] = [];
+  const E = (source: SourceId, text: string) => evidence.push({ source, text });
+  E('consumption', `Average use of ${Math.round(avgWeekly).toLocaleString()} ${u}/week over the last 8 weeks (${fc.anomaly.changePct >= 0 ? '+' : ''}${(fc.anomaly.changePct * 100).toFixed(0)}% vs the previous 12 weeks${fc.anomaly.flagged ? ', flagged as unusual' : ''}).`);
+  E('forecast', `Forecast of ${Math.round(sum(weekly.slice(0, 4))).toLocaleString()} ${u} over the next 4 weeks (${fc.modelName}, holdout MAPE ${(fc.holdout.mape * 100).toFixed(1)}%).`);
+  E('inventory', `Usable stock of ${sv.usable.toLocaleString()} ${u} covers about ${Math.max(0, Math.floor(dts))} days at the forecast rate.`);
+  if (arrivals.length) E('procurement', `Incoming: ${arrivals.map((a) => `${a.qty.toLocaleString()} via ${a.ref} (${a.date})`).join('; ')}.`);
+  if (pick) E('procurement', `${inTime.length ? 'Selected' : 'Fastest available'} supplier: ${pick.supplier.name}, lead time ${pick.item.leadDays} days, ₦${pick.item.price.toLocaleString()}/${p.unit}, MOQ ${pick.item.moq}.`);
   const oos = supplierOptions(db, pid).filter((o) => o.item.availability === 'Out of stock');
-  if (oos.length) evidence.push(`Out of stock at: ${oos.map((o) => o.supplier.name).join(', ')}.`);
-  if (sv.nearExpiry > 0) evidence.push(`${sv.nearExpiry.toLocaleString()} ${u} expire within ${st.nearExpiryDays} days; issue first (FEFO).`);
-  for (const sa of signals) evidence.push(`Related signal: ${sa.signal.disease}, ${sa.signal.state} (${sa.signal.origin === 'demo' ? 'demo values' : 'imported'}) — ${sa.verdict.toLowerCase()}. Context only, not proof of demand.`);
-  if (networkAdvised) evidence.push('No supplier delivery can arrive before the projected stockout. Check the Resource Network for eligible surplus nearby.');
+  if (oos.length) E('procurement', `Out of stock at: ${oos.map((o) => o.supplier.name).join(', ')}.`);
+  if (sv.nearExpiry > 0) E('inventory', `${sv.nearExpiry.toLocaleString()} ${u} expire within ${st.nearExpiryDays} days; issue first (FEFO).`);
+  for (const sa of signals) E('signal', `${sa.signal.disease}, ${sa.signal.state}: ${sa.signal.previous} → ${sa.signal.current} ${sa.signal.measure.toLowerCase()} (${sa.signal.origin === 'demo' ? 'demo values' : 'imported'}) — ${sa.verdict.toLowerCase()}. Context only, not proof of demand.`);
+  if (networkAdvised) E('network', 'No supplier delivery can arrive before the projected stockout. Check the Resource Network for eligible surplus nearby.');
+
+  const drivers: SourceId[] = [];
+  if (fc.anomaly.direction === 'up' && (fc.anomaly.flagged || fc.anomaly.changePct > 0.15)) drivers.push('consumption');
+  if (signals.some((x) => x.verdict === 'Supports demand review')) drivers.push('signal');
+  if (risk !== 'ok' || sv.nearExpiry > 0) drivers.push('inventory');
+  if (risk !== 'ok') drivers.push('forecast');
+  if (risk === 'critical' || oos.some((o) => o.supplier.id === db.stock[fid]?.find((x) => x.productId === pid)?.supplierId) || (risk === 'high' && leadDays >= 9)) drivers.push('procurement');
+  if (networkAdvised) drivers.push('network');
 
   return {
     productId: pid, product: p, stock: sv, avgWeekly, weeklyForecast: weekly, next4: sum(weekly.slice(0, 4)), dailyRate,
     daysToStockout: dts, daysWithArrivals: dta, onOrder, nextArrival: arrivals[0] ? { date: arrivals[0].date, qty: arrivals[0].qty, ref: arrivals[0].ref } : undefined,
     leadDays, supplier: pick?.supplier, supplierItem: pick?.item, safetyStock, reorderPoint, suggestedQty: suggested, recommendedDate, orderNow,
-    risk, confidence, confidenceNote, forecast: fc, evidence, networkAdvised, estCost: suggested * (pick?.item.price ?? p.unitPrice), signals,
+    risk, confidence, confidenceNote, forecast: fc, evidence, drivers, networkAdvised, estCost: suggested * (pick?.item.price ?? p.unitPrice), signals,
   };
 }
 

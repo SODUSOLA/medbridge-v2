@@ -2,6 +2,7 @@ import type { DB } from '../types';
 import type { Page } from '../router';
 import { allRecommendations, assessSignal, facility, product, signalChange, supplier, type Recommendation } from './engine';
 import { daysBetween, fmtDate, todayISO } from './util';
+import type { SourceId } from './sources';
 
 export interface Alert {
   id: string;
@@ -12,6 +13,8 @@ export interface Alert {
   why: string;
   action: string;
   go: { page: Page; params?: Record<string, string> };
+  /** Where the information comes from. */
+  sources: SourceId[];
 }
 
 export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert[] {
@@ -23,7 +26,7 @@ export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert
   for (const r of R.filter((x) => x.risk === 'critical' || x.risk === 'high').slice(0, 4)) {
     const d = Math.max(0, Math.floor(r.daysWithArrivals));
     out.push({
-      id: `so-${r.productId}`, severity: r.risk === 'critical' ? 'critical' : 'warning', kind: 'stockout',
+      id: `so-${r.productId}`, severity: r.risk === 'critical' ? 'critical' : 'warning', kind: 'stockout', sources: r.drivers,
       title: `${r.risk === 'critical' ? 'High' : 'Elevated'} stockout risk: ${r.product.name}`,
       what: `${r.stock.usable.toLocaleString()} ${u(r)} left; projected to run out in about ${d} day${d === 1 ? '' : 's'}${r.onOrder ? ` even with ${r.onOrder.toLocaleString()} incoming` : ''}.`,
       why: r.networkAdvised
@@ -36,7 +39,7 @@ export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert
 
   for (const r of R.filter((x) => x.forecast.anomaly.flagged && x.forecast.anomaly.direction === 'up')) {
     out.push({
-      id: `an-${r.productId}`, severity: 'warning', kind: 'consumption',
+      id: `an-${r.productId}`, severity: 'warning', kind: 'consumption', sources: ['consumption', ...(r.drivers.includes('signal') ? ['signal' as const] : [])],
       title: `Unusual consumption increase: ${r.product.name}`,
       what: `Last 4 weeks averaged ${Math.round(r.forecast.anomaly.recentMean).toLocaleString()} ${u(r)}/week, ${(r.forecast.anomaly.changePct * 100).toFixed(0)}% above the prior 12 weeks.`,
       why: 'A sustained shift makes forecasts less certain and can deplete stock faster than planned.',
@@ -51,7 +54,7 @@ export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert
     const willUse = r.dailyRate * days;
     const atRisk = Math.max(0, Math.round(r.stock.fefo[0].qty - willUse));
     out.push({
-      id: `ex-${r.productId}`, severity: atRisk > 0 ? 'warning' : 'info', kind: 'expiry',
+      id: `ex-${r.productId}`, severity: atRisk > 0 ? 'warning' : 'info', kind: 'expiry', sources: ['inventory', 'forecast'],
       title: `Approaching expiry: ${r.product.name}`,
       what: `Batch ${r.stock.fefo[0].batchNo} (${r.stock.fefo[0].qty.toLocaleString()} ${u(r)}) expires ${fmtDate(r.stock.fefo[0].expiry)} — in ${days} days.`,
       why: atRisk > 0 ? `At the forecast rate about ${atRisk.toLocaleString()} ${u(r)} may expire unused.` : 'Forecast use should consume this batch before expiry if issued first (FEFO).',
@@ -62,7 +65,7 @@ export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert
   const expired = R.filter((r) => r.stock.expired > 0);
   if (expired.length) {
     out.push({
-      id: 'expired', severity: 'warning', kind: 'expiry', title: `Expired stock on hand (${expired.length} product${expired.length > 1 ? 's' : ''})`,
+      id: 'expired', severity: 'warning', kind: 'expiry', sources: ['inventory'], title: `Expired stock on hand (${expired.length} product${expired.length > 1 ? 's' : ''})`,
       what: expired.map((r) => `${r.product.name}: ${r.stock.expired.toLocaleString()} ${u(r)}`).join('; ') + '.',
       why: 'Expired items must be quarantined so they are never dispensed, and recorded for waste reporting.',
       action: 'Write off and quarantine for disposal.',
@@ -74,7 +77,7 @@ export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert
     const a = assessSignal(db, s, fid);
     if (a.verdict !== 'Supports demand review') continue;
     out.push({
-      id: `sg-${s.id}`, severity: 'info', kind: 'signal', title: `Public-health signal: ${s.disease} in ${s.state}`,
+      id: `sg-${s.id}`, severity: 'info', kind: 'signal', sources: ['signal', 'consumption'], title: `Public-health signal: ${s.disease} in ${s.state}`,
       what: `${s.measure} rose from ${s.previous} to ${s.current} (${(signalChange(s) * 100).toFixed(0)}%) in ${s.period}${s.origin === 'demo' ? ' (demo values)' : ''}.`,
       why: `Mapped commodities (${a.products.map((p) => p.name).slice(0, 3).join(', ')}) are also rising here. This supports a review; it does not prove future demand.`,
       action: 'Review mapped products in Demand Intelligence.',
@@ -87,7 +90,7 @@ export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert
     const c = sup?.catalogue.find((x) => x.productId === it.productId);
     if (sup && c && c.availability === 'Out of stock') {
       out.push({
-        id: `sup-${it.productId}`, severity: 'warning', kind: 'supplier', title: `Supplier availability change: ${product(db, it.productId).name}`,
+        id: `sup-${it.productId}`, severity: 'warning', kind: 'supplier', sources: ['procurement'], title: `Supplier availability change: ${product(db, it.productId).name}`,
         what: `Your usual supplier, ${sup.name}, is out of stock.`,
         why: 'Re-ordering from the usual supplier will fail or be delayed.',
         action: 'Compare alternative suppliers and lead times.',
@@ -98,7 +101,7 @@ export function buildAlerts(db: DB, fid: string, recs?: Recommendation[]): Alert
 
   for (const t of db.transfers.filter((x) => x.supplyingFacilityId === fid && x.status === 'Submitted')) {
     out.push({
-      id: `tr-${t.id}`, severity: t.urgency === 'Routine' ? 'info' : 'warning', kind: 'network',
+      id: `tr-${t.id}`, severity: t.urgency === 'Routine' ? 'info' : 'warning', kind: 'network', sources: ['network'],
       title: `Incoming ${t.urgency.toLowerCase()} request from ${facility(db, t.requestingFacilityId).short}`,
       what: `${t.qty.toLocaleString()} × ${product(db, t.productId).name} requested (${t.ref}).`,
       why: t.note ?? 'Another participating facility needs this resource.',

@@ -5,7 +5,7 @@ import { assessSignal, completedHistory, forecastFor, signalChange } from '../li
 import { fmtDate, fmtPct } from '../lib/util';
 import { SIGNAL_MAPPING } from '../data/seed';
 import { navigate } from '../router';
-import { Badge, Card, Empty, Notice } from '../components/ui';
+import { Badge, Card, Empty, ScrollX } from '../components/ui';
 import { NigeriaMap } from '../components/maps';
 import { Sparkline } from '../components/charts';
 import { ImportModal } from '../components/ImportModal';
@@ -30,13 +30,8 @@ export function Signals({ params }: { params: Record<string, string> }) {
 
   return (
     <div>
-      <Notice tone="warn">
-        <b>Reported statistics vs MedBridge outputs.</b> Case counts below are reported surveillance figures as entered or imported, shown with their source and reporting period.{' '}
-        {db.signals.some((s) => s.origin === 'demo') && <>Rows marked <b>Demo values</b> are illustrative, not official NCDC statistics. </>}
-        MedBridge never forecasts case counts. It only assesses whether a signal justifies a <i>demand review</i>, and a disease trend is never treated as proof that a medication must be bought.
-      </Notice>
 
-      <div className="row wrap mt toolbar" style={{ gap: 10 }}>
+      <div className="row wrap toolbar" style={{ gap: 10 }}>
         <select className="select sm" style={{ width: 190 }} value={disease} onChange={(e) => setDisease(e.target.value)} aria-label="Disease"><option value="all">All diseases</option>{diseases.map((d) => <option key={d}>{d}</option>)}</select>
         <select className="select sm" style={{ width: 150 }} value={state} onChange={(e) => setState(e.target.value)} aria-label="State"><option value="all">All states</option>{states.map((d) => <option key={d}>{d}</option>)}</select>
         <select className="select sm" style={{ width: 190 }} value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Reporting period"><option value="all">All reporting periods</option>{periods.map((d) => <option key={d}>{d}</option>)}</select>
@@ -93,7 +88,7 @@ export function Signals({ params }: { params: Record<string, string> }) {
 
       <Card title="Signal register" sub="Reported figures with source and reporting period" className="mt flush" actions={<span className="xs muted" style={{ paddingRight: 20 }}>Last updated {ncdc.lastUpdated !== '—' ? fmtDate(ncdc.lastUpdated) : '—'}</span>}>
         <div style={{ padding: '0 0 6px' }} />
-        <div className="table-wrap">
+        <ScrollX className="table-wrap">
           <table className="t stack">
             <thead><tr><th style={{ paddingLeft: 20 }}>Disease</th><th className="hide-sm">State</th><th className="r">Reported</th><th className="r hide-sm hide-md">Previous</th><th className="r">Change</th><th className="hide-sm">Reporting period</th><th className="hide-sm hide-md">Report date</th><th>Severity</th><th>Relevance here</th><th className="hide-sm hide-md" style={{ paddingRight: 20 }}>Origin</th></tr></thead>
             <tbody>
@@ -118,7 +113,7 @@ export function Signals({ params }: { params: Record<string, string> }) {
               {!list.length && <tr><td colSpan={10}><Empty title="No signals match these filters" /></td></tr>}
             </tbody>
           </table>
-        </div>
+        </ScrollX>
       </Card>
 
       <Card title="External data sources" sub="Where intelligence inputs come from and how current they are" className="mt" actions={<button className="btn sm" onClick={() => navigate('settings', { tab: 'data' })}><LuDatabase /> Manage</button>}>

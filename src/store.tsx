@@ -323,6 +323,32 @@ function useStoreImpl() {
       notify(`Request ${ref} submitted`);
       return ref;
     },
+    /** SOS: send Critical requests to several nearby facilities at once. */
+    sendSOS(fid: string, productId: string, qty: number, reason: string, listingIds: string[]) {
+      const t = todayISO();
+      const base = dbRef.current.transfers.length + 13;
+      const refs = listingIds.map((_, i) => `TR-${t.slice(2, 4)}${t.slice(5, 7)}-${String(base + i).padStart(4, '0')}`);
+      mutate((d) => {
+        const p = product(d, productId);
+        listingIds.forEach((lid, i) => {
+          const l = d.listings.find((x) => x.id === lid);
+          if (!l) return;
+          const q = Math.min(qty, l.qty);
+          d.transfers.unshift({
+            id: uid('tr'), ref: refs[i], requestingFacilityId: fid, supplyingFacilityId: l.facilityId, listingId: l.id, productId, qty: q,
+            urgency: 'Critical', status: 'Receiver approved', batchNo: l.batchNo, expiry: l.expiry, createdAt: nowStamp(), note: `SOS: ${reason}`, sos: true,
+            history: [
+              { status: 'Submitted', at: nowStamp(), by: `${me().name} (${facility(d, fid).short})`, note: 'SOS emergency broadcast' },
+              { status: 'Receiver approved', at: nowStamp(), by: `${me().name} (${facility(d, fid).short})`, note: 'Pre-approved for SOS' },
+            ],
+          });
+          log(d, l.facilityId, 'network', `SOS from ${facility(d, fid).name}: ${unit(p, q)} of ${p.name} needed urgently`, me().name);
+        });
+        log(d, fid, 'network', `SOS broadcast for ${unit(p, qty)} of ${p.name} sent to ${listingIds.length} facilit${listingIds.length === 1 ? 'y' : 'ies'}`);
+      });
+      notify(`SOS sent to ${listingIds.length} facilit${listingIds.length === 1 ? 'y' : 'ies'}`);
+      return refs;
+    },
     advanceTransfer(id: string, status: TransferStatus, actor: string, note?: string) {
       mutate((d) => {
         const tr = d.transfers.find((x) => x.id === id)!;

@@ -3,7 +3,7 @@ import { LuSave, LuUpload, LuRotateCcw, LuCheck, LuMinus, LuExternalLink, LuShie
 import { useStore, can, ROLES, type Perm } from '../store';
 import { facility } from '../lib/engine';
 import { fmtNum } from '../lib/util';
-import { Badge, Card, Field, Modal, Notice, Tabs } from '../components/ui';
+import { Badge, Card, Field, Modal, Notice, Tabs, ScrollX } from '../components/ui';
 import { ImportModal, type ImportKind } from '../components/ImportModal';
 import type { FacilitySettings, RoleId } from '../types';
 
@@ -116,7 +116,7 @@ function RolesTab() {
   return (
     <div>
       <Notice tone="grey">All roles can view dashboards, forecasts, signals and reports for their own facility. The matrix shows who can change things. Switch roles from the account menu to try each view.</Notice>
-      <div className="table-wrap mt">
+      <div className="mt" /><ScrollX className="table-wrap">
         <table className="t stack wrap-head">
           <thead><tr><th>Permission</th>{roles.map((r) => <th key={r} className="center" style={{ color: r === session!.role ? 'var(--teal)' : undefined }}>{ROLES[r].label}</th>)}</tr></thead>
           <tbody>
@@ -128,7 +128,7 @@ function RolesTab() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
     </div>
   );
 }
@@ -147,7 +147,7 @@ function DataTab() {
           <button className="btn sm" onClick={() => setImp('signals')}><LuUpload /> Surveillance signals</button>
         </>}
       </div>
-      <div className="table-wrap">
+      <ScrollX className="table-wrap">
         <table className="t stack">
           <thead><tr><th>Source</th><th>Provides</th><th>Status</th><th className="hide-sm">Period covered</th><th className="hide-sm">Last updated</th><th className="hide-sm">Publisher</th></tr></thead>
           <tbody>
@@ -163,7 +163,7 @@ function DataTab() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
       {imp && <ImportModal kind={imp} onClose={() => setImp(null)} />}
     </div>
   );
